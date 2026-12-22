@@ -79,6 +79,11 @@ class MainActivity : ComponentActivity(), SettingsModel {
 
     private val values = mutableStateMapOf<String, Boolean>()
 
+    private val autoSave by lazy { ConfigAutoSave(this) }
+    override var offerRestore by mutableStateOf(false)
+        private set
+    override val savesAutomatically: Boolean get() = autoSave.supported
+
     override val reportLoading: Boolean get() = ui.report != null
 
     /**
@@ -134,6 +139,7 @@ class MainActivity : ComponentActivity(), SettingsModel {
             }
         } else {
             migrateFromLocalStorage()
+            val fresh = prefs?.let { runCatching { it.all.isEmpty() }.getOrNull() } == true
             migrateSplitAdToggles()
             val scope = runCatching { service.scope }.getOrDefault(emptyList())
             val detail = runCatching {
@@ -142,23 +148,109 @@ class MainActivity : ComponentActivity(), SettingsModel {
             runOnUiThread {
                 scopedPackages = scope
                 facebookVersion = FacebookVersions.detect(this, scope)
-                onServiceReady(detail)
+                onServiceReady(detail, fresh)
             }
         }
     }
 
-    private fun onServiceReady(detail: String?) {
+    private fun onServiceReady(detail: String?, fresh: Boolean) {
         if (bound) return
-        // Load the real stored state, then unlock the switches.
+        loadValues()
+        frameworkDetail = detail
+        moduleState = ModuleState.ACTIVE
+        bound = true
+        if (fresh) {
+            autoSave.startNewFile()
+            offerRestore = true
+        } else {
+            saveCopy()
+        }
+    }
+
+    /** Loads the real stored state, before the switches are unlocked. */
+    private fun loadValues() {
         for (spec in TOGGLE_SECTIONS.flatMap { it.toggles } + DEBUG_TOGGLES) {
             values[spec.key] = prefs?.getBoolean(spec.key, spec.default) ?: spec.default
         }
         keywords = prefs?.getString(Settings.FEED_KEYWORDS, "") ?: ""
         videoSpeed = prefs?.getString(Settings.VIDEO_SPEED, "off") ?: "off"
-        frameworkDetail = detail
-        moduleState = ModuleState.ACTIVE
-        bound = true
     }
+
+    // --------------------------------------------------- settings backup --
+
+    private fun currentConfig(): String = ConfigBackup.encode(
+        values.toMap() + mapOf(Settings.FEED_KEYWORDS to keywords, Settings.VIDEO_SPEED to videoSpeed),
+    )
+
+    private fun saveCopy() {
+        if (bound) autoSave.schedule(currentConfig())
+    }
+
+    private val createConfigFile = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        // A recreated activity may not have its settings yet.
+        val ok = bound && runCatching {
+            contentResolver.openOutputStream(uri, "wt")!!.use { it.write(currentConfig().toByteArray()) }
+        }.isSuccess
+        toast(if (ok) "Settings saved" else "Couldn't save the settings")
+    }
+
+    private val pickConfigFile = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) restoreConfig(uri) }
+
+    override fun saveConfig() {
+        runCatching { createConfigFile.launch(ConfigBackup.FILE_NAME) }
+            .onFailure { toast("Couldn't open the save dialog") }
+    }
+
+    override fun restoreConfig() {
+        offerRestore = false
+        runCatching { pickConfigFile.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }
+            .onFailure { toast("Couldn't open the file picker") }
+    }
+
+    override fun dismissRestore() {
+        offerRestore = false
+    }
+
+    private fun restoreConfig(uri: Uri) {
+        val text = runCatching {
+            contentResolver.openInputStream(uri)!!.use { input ->
+                val bytes = input.readNBytesCompat(ConfigBackup.MAX_BYTES + 1)
+                check(bytes.size <= ConfigBackup.MAX_BYTES)
+                bytes.decodeToString()
+            }
+        }.getOrNull()
+        val config = text?.let(ConfigBackup::decode)
+        if (config == null) return toast("That file is not a settings backup")
+        val remote = prefs ?: return toast("Not connected to LSPosed yet. Try again.")
+        val ok = runCatching {
+            remote.edit().apply {
+                for ((key, value) in config) {
+                    if (value is Boolean) putBoolean(key, value) else putString(key, value as String)
+                }
+            }.commit()
+        }.getOrDefault(false)
+        loadValues()
+        saveCopy()
+        toast(if (ok) "Settings restored. Restart Facebook to apply them." else "Couldn't restore the settings")
+    }
+
+    private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (out.size() < limit) {
+            val n = read(buffer, 0, minOf(buffer.size, limit - out.size()))
+            if (n < 0) break
+            out.write(buffer, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     // ----------------------------------------------------------- actions --
 
@@ -167,6 +259,7 @@ class MainActivity : ComponentActivity(), SettingsModel {
     override fun setOn(spec: ToggleSpec, on: Boolean) {
         values[spec.key] = on
         prefs?.edit()?.putBoolean(spec.key, on)?.apply()
+        saveCopy()
     }
 
     /**
@@ -178,6 +271,7 @@ class MainActivity : ComponentActivity(), SettingsModel {
         if (value == keywords) return
         keywords = value
         prefs?.edit()?.putString(Settings.FEED_KEYWORDS, value)?.apply()
+        saveCopy()
     }
 
     /** Playback speed applied to every video (Settings.VIDEO_SPEED). */
@@ -185,6 +279,7 @@ class MainActivity : ComponentActivity(), SettingsModel {
         if (value == videoSpeed) return
         videoSpeed = value
         prefs?.edit()?.putString(Settings.VIDEO_SPEED, value)?.apply()
+        saveCopy()
     }
 
     /**
@@ -307,6 +402,7 @@ class MainActivity : ComponentActivity(), SettingsModel {
     }
 
     override fun onStop() {
+        autoSave.flush()
         ui.store.preferences.unregisterOnSharedPreferenceChangeListener(uiListener)
         reportTimeout?.let(window.decorView::removeCallbacks)
         reportTimeout = null
@@ -315,6 +411,7 @@ class MainActivity : ComponentActivity(), SettingsModel {
 
     override fun onDestroy() {
         ModuleServiceConnection.stopObserving(onService)
+        autoSave.close()
         reportTimeout?.let(window.decorView::removeCallbacks)
         super.onDestroy()
     }

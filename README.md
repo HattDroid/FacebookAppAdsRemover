@@ -4,7 +4,7 @@ Telegram: [Facebook Ads Remover announcements](https://t.me/LoukiousFB)
 
 An LSPosed/Xposed module for `com.facebook.katana` that removes ads using structural DexKit discovery plus guarded, version-specific fast paths.
 
-Original port target: Facebook `576.0.0.42.73`; development/device testing also covers `580.0.0.51.74`, `587.0.0.39.55`, `588.x`/`589.x` and `591.1.0.61.56`. Module `1.29` (versionCode 30). Discovery is primarily structural rather than based on hardcoded obfuscated class names, but an individual hook can still need revision after a Facebook update. Older versions (571 and below) are no longer supported.
+Original port target: Facebook `576.0.0.42.73`; development/device testing also covers `580.0.0.51.74`, `587.0.0.39.55`, `588.x`/`589.x` and `591.1.0.61.56`. Module `1.30` (versionCode 31). Discovery is primarily structural rather than based on hardcoded obfuscated class names, but an individual hook can still need revision after a Facebook update. Older versions (571 and below) are no longer supported.
 
 Version 1.28 adds full Facebook 591 support, **Back leaves the feed**, **Video speed**, a Home-screen **Facebook version detector & supported version list**, an independent **Show repost buttons** toggle (off by default), **LSPatch (Manager & Embedded)** and **Facebook clone** support (with a **long-press Facebook logo** shortcut to open settings), an in-Facebook restart prompt, privacy and download fixes, and keyword filtering across unwrapped GraphQL story text and photo OCR/alt-text descriptions. Existing settings are retained, while discovery caches refresh for the new module version.
 
@@ -163,6 +163,10 @@ Earlier settings builds wrote to local storage in the module app; those values m
 ### Diagnostics
 
 Open Facebook before requesting a report. **Save report** and **Share report** collect sanitized configuration and hook-discovery diagnostics, excluding raw activity and media payloads. Pending requests and private cached reports survive settings recreation, including while the system save picker is open.
+
+### Settings backup
+
+Every change is saved to `Download/FacebookAppAdsRemover/FBAR-settings.json` (Android 10 and later). The file stays after an uninstall, and a fresh install offers to restore it. **Settings backup** also saves to or restores from any other file. The launcher icon switch and the login are not part of it.
 
 ### Session export / import
 

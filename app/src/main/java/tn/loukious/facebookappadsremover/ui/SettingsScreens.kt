@@ -96,6 +96,11 @@ interface SettingsModel {
     val reportLoading: Boolean
     fun saveReport()
     fun shareReport()
+    val savesAutomatically: Boolean
+    val offerRestore: Boolean
+    fun saveConfig()
+    fun restoreConfig()
+    fun dismissRestore()
 }
 
 private sealed interface Screen {
@@ -103,6 +108,7 @@ private sealed interface Screen {
     data class Section(val title: String) : Screen
     data object Diagnostics : Screen
     data object About : Screen
+    data object Backup : Screen
 
     val route: String
         get() = when (this) {
@@ -110,12 +116,14 @@ private sealed interface Screen {
             is Section -> "section:$title"
             Diagnostics -> "diagnostics"
             About -> "about"
+            Backup -> "backup"
         }
 
     companion object {
         fun fromRoute(route: String): Screen = when {
             route == "diagnostics" -> Diagnostics
             route == "about" -> About
+            route == "backup" -> Backup
             route.startsWith("section:") ->
                 route.removePrefix("section:").let { t ->
                     if (TOGGLE_SECTIONS.any { it.title == t }) Section(t) else Home
@@ -168,6 +176,7 @@ fun SettingsApp(model: SettingsModel) {
             is Screen.Section -> SectionScreen(model, screen.title, back!!)
             Screen.Diagnostics -> DiagnosticsScreen(model, back!!)
             Screen.About -> AboutScreen(model, back!!)
+            Screen.Backup -> BackupScreen(model, back!!)
         }
     }
 }
@@ -257,6 +266,11 @@ private fun HomeScreen(model: SettingsModel, list: LazyListState, open: (Screen)
                     }
                 } + listOf(
                     { shape ->
+                        NavigationRow(shape, R.drawable.ic_history, "Settings backup", "Save and restore these settings") {
+                            open(Screen.Backup)
+                        }
+                    },
+                    { shape ->
                         NavigationRow(shape, R.drawable.ic_terminal, "Diagnostics", "Hook discovery log") {
                             open(Screen.Diagnostics)
                         }
@@ -269,6 +283,20 @@ private fun HomeScreen(model: SettingsModel, list: LazyListState, open: (Screen)
                 )
             RowGroup(rows)
         }
+    }
+    if (model.offerRestore) {
+        AlertDialog(
+            onDismissRequest = model::dismissRestore,
+            title = { Text("Restore your settings?") },
+            text = {
+                Text(
+                    "If you used this module before, pick your backup. It is in " +
+                        "Download/${ConfigBackup.FOLDER} and is called ${ConfigBackup.FILE_NAME}.",
+                )
+            },
+            confirmButton = { TextButton(model::restoreConfig) { Text("Pick backup") } },
+            dismissButton = { TextButton(model::dismissRestore) { Text("Start fresh") } },
+        )
     }
     if (showVersions) {
         if (model.facebookVersion.packageName == FacebookVersions.LITE_PACKAGE) {
@@ -550,6 +578,38 @@ private fun SectionScreen(model: SettingsModel, title: String, back: () -> Unit)
             },
             dismissButton = { TextButton({ confirmHide = false }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun BackupScreen(model: SettingsModel, back: () -> Unit) {
+    SettingsScaffold("Settings backup", back) {
+        item("intro") {
+            Footnote(
+                if (model.savesAutomatically) {
+                    "Every change is saved to Download/${ConfigBackup.FOLDER}/${ConfigBackup.FILE_NAME}. " +
+                        "The file stays when you uninstall this app."
+                } else {
+                    "Save your settings to a file before you uninstall this app."
+                },
+            )
+        }
+        item("actions") {
+            RowGroup(listOf(
+                { shape ->
+                    NavigationRow(
+                        shape, R.drawable.ic_open_in_new, "Restore from a file",
+                        "Replaces the current settings", Trailing.None,
+                    ) { if (model.bound) model.restoreConfig() }
+                },
+                { shape ->
+                    NavigationRow(
+                        shape, R.drawable.ic_download, "Save to a file",
+                        "Keep a copy somewhere else", Trailing.None,
+                    ) { if (model.bound) model.saveConfig() }
+                },
+            ))
+        }
     }
 }
 
