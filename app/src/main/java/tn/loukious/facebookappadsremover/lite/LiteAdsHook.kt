@@ -13,8 +13,10 @@ import tn.loukious.facebookappadsremover.core.Settings
 import java.io.File
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipFile
 import kotlin.concurrent.thread
 
 /**
@@ -75,30 +77,51 @@ internal object LiteAdsHook {
         runCatching { System.loadLibrary("dexkit") }
             .onFailure { L.e(TAG, "dexkit native library failed to load", it); return null }
         return runCatching {
-            val files = secondaryDexFiles(context)
-            check(files.isNotEmpty()) { "no secondary dex files" }
-            val dex = Array(files.size) { files[it].readBytes() }
-            DexKitBridge.create(dex).use(LiteFeedSymbols::find)
+            val dex = secondaryDex(context)
+            check(dex.isNotEmpty()) { "no secondary dex files, found: ${dexDir(context).list()?.toList()}" }
+            DexKitBridge.create(dex.toTypedArray()).use(LiteFeedSymbols::find)
         }.onSuccess { L.i(TAG, "feed resolved") }
             .onFailure { L.e(TAG, "This Lite version is not supported, ads stay visible: ${it.message}", it) }
             .getOrNull()
     }
 
     /**
-     * Lite unpacks its code to `dex/prog-<sha1>.dex`. The hashes come from the
-     * APK, so files left behind by an earlier version are not picked up.
+     * Lite unpacks its code to `dex/prog-<sha1>.dex`, or into one `dex/z-<id>.zip`:
+     * always on Android 10 to 13, and on newer ones when the server asks for it.
      */
-    private fun secondaryDexFiles(context: Context): List<File> =
-        context.assets.open(DEX_METADATA).bufferedReader().use { it.readText() }
-            .let(::dexFileNames)
-            .map { File(context.dataDir, "dex/$it") }
-            .filter { it.canRead() }
+    private fun secondaryDex(context: Context): List<ByteArray> {
+        val hashes = context.assets.open(DEX_METADATA).bufferedReader().use { it.readText() }.let(::dexHashes)
+        return readDex(dexDir(context), hashes)
+    }
+
+    private fun dexDir(context: Context) = File(context.dataDir, "dex")
+
+    /** The hashes come from the APK, so files left behind by an earlier version are not picked up. */
+    internal fun readDex(dir: File, hashes: List<String>): List<ByteArray> {
+        val plain = hashes.map { File(dir, "prog-$it.dex") }.filter { it.canRead() }
+        if (hashes.isNotEmpty() && plain.size == hashes.size) return plain.map { it.readBytes() }
+        val archives = dir.listFiles { file -> file.name.startsWith("z-") && file.name.endsWith(".zip") }
+            .orEmpty().sortedByDescending { it.lastModified() }
+        for (archive in archives) {
+            val dex = runCatching {
+                ZipFile(archive).use { zip ->
+                    zip.entries().asSequence().filter { it.name.endsWith(".dex") }
+                        .map { entry -> zip.getInputStream(entry).use { it.readBytes() } }.toList()
+                }
+            }.getOrDefault(emptyList()).filter { sha1(it) in hashes }
+            if (dex.isNotEmpty()) return dex
+        }
+        return plain.map { it.readBytes() }
+    }
+
+    private fun sha1(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-1").digest(bytes).joinToString("") { "%02x".format(it) }
 
     /** Lines look like `secondary-1.dex <sha1> secondary.dex01.Canary`. */
-    internal fun dexFileNames(metadata: String): List<String> =
+    internal fun dexHashes(metadata: String): List<String> =
         metadata.lines().map { it.trim().split(' ') }
             .filter { it.size == 3 && it[0].endsWith(".dex") }
-            .map { "prog-${it[1]}.dex" }
+            .map { it[1] }
 
     private fun install(module: XposedInterface, symbols: LiteFeedSymbols, loader: ClassLoader): Boolean =
         runCatching {
@@ -239,6 +262,7 @@ internal object LiteAdsHook {
     )
 
     private fun report(layout: LiteFeedLayout, count: Int, source: String) {
+        LiteRecorder.hid(count)
         if (count > 0) L.i(TAG, "hid $count row(s) in a $source, ${hidden.addAndGet(count)} in total")
         val kinds = synchronized(layout.seenKinds) { layout.seenKinds.toList() }
         synchronized(loggedKinds) {

@@ -49,9 +49,20 @@ internal object LiteRecorder {
     private val lists = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     private var nextRow = 1
     private var marks = 0
+
+    /** Test switch: every row counts as hidden, to see whether hiding works at all. */
+    @Volatile
+    var erasing = false
+        private set
+    private var erased = 0
     private var file: Uri? = null
     private lateinit var app: Context
     private var shape: Shape? = null
+
+    /** First thing in Lite, before any hook that could fail. */
+    fun loaded(context: Context) = guarded {
+        main.post { guarded { Toast.makeText(context, "Ads Remover: loaded in Lite", Toast.LENGTH_LONG).show() } }
+    }
 
     fun start(module: XposedInterface, context: Context, status: String) = guarded {
         if (::app.isInitialized) return@guarded
@@ -61,9 +72,10 @@ internal object LiteRecorder {
         val decor = Class.forName("com.android.internal.policy.DecorView")
         module.hook(decor.getDeclaredMethod("dispatchKeyEvent", KeyEvent::class.java)).intercept { chain ->
             val event = chain.args[0] as KeyEvent
-            if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && event.action == KeyEvent.ACTION_DOWN &&
-                event.repeatCount == 0
-            ) mark(chain.thisObject as View)
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_DOWN -> mark(chain.thisObject as View)
+                KeyEvent.KEYCODE_VOLUME_UP -> toggleErase(chain.thisObject as View)
+            }
             chain.proceed()
         }
         toast("Ads Remover: $status. Press volume down when an ad is on screen.")
@@ -105,6 +117,25 @@ internal object LiteRecorder {
             rows[row] = intArrayOf(id, size, (known?.get(2) ?: 0) + 1)
             add(JSONObject().put("row", id).put("from", source).put("node", shape.describe(row, IntArray(1))))
         }
+    }
+
+    fun hid(count: Int) = guarded { if (erasing) erased += count }
+
+    /** Says how many rows were hidden and which of Lite's two renderers drew the screen. */
+    private fun toggleErase(root: View) = guarded {
+        var texts = 0
+        fun walk(view: View) {
+            if (view.visibility != View.VISIBLE) return
+            if (view.javaClass.name.startsWith("com.facebook.rendercore.")) texts++
+            if (view is ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
+        }
+        walk(root)
+        val on = !erasing
+        if (on) erased = 0
+        erasing = on
+        add(JSONObject().put("erase", on).put("erased", erased).put("bloksTexts", texts))
+        toast(if (on) "Erase ON, scroll now. Bloks texts: $texts" else "Erase OFF. Rows erased: $erased, Bloks texts: $texts")
+        save()
     }
 
     private fun mark(root: View) = guarded {

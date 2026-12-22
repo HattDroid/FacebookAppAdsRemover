@@ -156,6 +156,7 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
     }
 
     private fun hiddenRows(rows: List<Any>, rules: LiteFeedRules, nesting: Int): Set<Int> {
+        if (LiteRecorder.erasing) return rows.indices.toSet()
         val verdicts = rows.map { verdict(it, rules, nesting) }
         val hits = sortedSetOf<Int>()
         for (index in rows.indices) {
