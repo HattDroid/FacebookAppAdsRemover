@@ -267,6 +267,7 @@ Enable the module for `com.facebook.lite` in LSPosed/Vector. Lite builds its scr
 
 - **Lists and screens:** a row marked sponsored, or of a hidden category, gets height 0 and the rest closes up. A story without such a mark counts as an ad when it shows the "Sponsored" label (`LiteAdLabel`). **Block News Feed ads** covers every screen Lite builds this way.
 - **Bloks lists:** the Reels viewer loads its pages as JSON. Items that carry an ad action (`bk.action.fblite.ads.*`), a video's ad fields or the ad label are cut from the response before Lite parses it, under the Reels, Story or Marketplace ad switch. A signal that matches most items is dropped.
+- **Newer screens:** Lite also draws whole screens, and units inside older lists, from Bloks payloads. `LiteBloksTree` takes hidden items out of their lists when the payload is parsed. A row that holds such a unit is hidden by the texts inside it (`LitePayload`), as long as it is one of several rows.
 - **Feed cache:** hidden stories are not stored in Lite's `feed_units` table and are left out when it is read.
 - **Preloading:** images and videos of hidden rows are not fetched ahead of time.
 - **Shared hooks:** game ads, screenshots, HDR, Clean URL and external browser use the main app's platform hooks. AMOLED and accent colours, downloads, repost and login backup reuse the main app's code, dark mode and the video options have hooks of their own (`LiteDarkMode`, `LiteVideo`). **Not in Lite yet:** viewing stories unseen, blocking auto-refresh and leaving the feed with Back.

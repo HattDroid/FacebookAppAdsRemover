@@ -166,6 +166,26 @@ class LiteFeedLayoutTest {
         assertEquals(emptyList<Int>(), hiddenIn(feed(), LiteFeedRules(false, emptySet())))
     }
 
+    private fun unit(y: Int, text: String) = FakeText(
+        """{"layout":{"bloks_payload":{"tree":{"\u3408":{" ":[{"\u3417":{")":"$text"}}],"#":"(f43 \\"stories\\" \\"reels\\")","x":"stories"}}}}}""",
+    ).also { it.height = 400; it.width = 1000; it.y = y }
+
+    @Test fun embeddedUnitsAreReadInside() {
+        fun feed() = FakeContainer(
+            unit(0, "Create story"), unit(400, "Hello, a normal post"), unit(800, "Sponsored"), unit(1200, "2 h \u00b7 AI info"),
+            unit(1600, "Win a FREE phone"),
+        )
+        assertEquals(listOf(2), hiddenIn(feed(), ads))
+        assertEquals(listOf(0), hiddenIn(feed(), LiteFeedRules(false, setOf("FB_STORIES"))))
+        assertEquals(listOf(3), hiddenIn(feed(), LiteFeedRules(false, emptySet(), aiContent = true)))
+        assertEquals(listOf(4), hiddenIn(feed(), LiteFeedRules(false, emptySet(), keywords = listOf("free"))))
+        assertEquals(emptyList<Int>(), hiddenIn(feed(), LiteFeedRules(false, setOf("FB_SHORTS"))))
+    }
+
+    @Test fun aUnitThatIsTheWholePageStays() {
+        assertEquals(emptyList<Int>(), hiddenIn(FakeContainer(unit(0, "Sponsored")), ads))
+    }
+
     @Test fun styledTextIsReadWithoutItsStyles() {
         val style = "\\8" + "x".repeat(52)
         assertEquals("Sponsored", LiteText.plain(style + "Sponsored" + "\\71f"))

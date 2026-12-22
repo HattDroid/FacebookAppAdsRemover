@@ -158,11 +158,12 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
     private fun hiddenRows(rows: List<Any>, rules: LiteFeedRules, nesting: Int): Set<Int> {
         if (LiteRecorder.erasing) return rows.indices.toSet()
         val verdicts = rows.map { verdict(it, rules, nesting) }
+        val isOneOfMany = nesting > 0 && rows.count { height.getInt(it) > 0 } > 1
         val hits = sortedSetOf<Int>()
         if (!rules.entries.isEmpty) hits += entriesIn(rows, rules.entries)
         for (index in rows.indices) {
             if (verdicts[index] != Verdict.HIDE) {
-                if (isLabeled(rows[index], rules, inList = nesting > 0)) hits += storyAround(rows, index)
+                if (isLabeled(rows[index], rules, inList = nesting > 0, isOneOfMany)) hits += storyAround(rows, index)
                 continue
             }
             hits += index
@@ -215,8 +216,10 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
     /**
      * True when [row] is a story with something to hide in it. A row that is
      * not a story, such as a whole tab, never counts, whatever it contains.
+     * One that draws a Bloks unit has no story marks: there it has to be one of
+     * several rows, since a whole page can be such a unit as well.
      */
-    private fun isLabeled(row: Any, rules: LiteFeedRules, inList: Boolean): Boolean {
+    private fun isLabeled(row: Any, rules: LiteFeedRules, inList: Boolean, isOneOfMany: Boolean): Boolean {
         if (height.getInt(row) <= 0) return false
         // A bar with tabs called Stories and Reels is far flatter than a tray.
         val tray = inList && height.getInt(row) * 5 >= width.getShort(row)
@@ -224,17 +227,14 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
         val stories = tray && "FB_STORIES" in rules.categories
         val ai = inList && rules.aiContent
         val keywords = if (inList) rules.keywords else emptyList()
-        if (!rules.sponsored && !reels && !stories && !ai && keywords.isEmpty()) return false
-        val wanted = { text: String ->
-            rules.sponsored && LiteAdLabel.matches(text) || reels && LiteRowMarks.isReels(text) ||
-                stories && LiteRowMarks.isStories(text) || ai && LiteRowMarks.isAiContent(text) ||
-                keywords.isNotEmpty() && LiteRowMarks.hasKeyword(text, keywords)
-        }
+        val match = LiteTextMatch(rules.sponsored, reels, stories, ai, keywords)
+        if (match.isEmpty) return false
+        val wanted = { text: String -> if (LitePayload.isPayload(text)) match.payload(text) else match.text(text) }
         val size = childrenOf(row).size
         val before = unlabeled[row]
         // Texts can arrive after the row, but a scrolling list is bound often.
         if (before != null && before[0] == size && before[1] >= LABEL_TRIES) return false
-        if (isStory(row, NESTING) && findLabel(row, LABEL_DEPTH, wanted)) return true
+        if ((isStory(row, NESTING) || isOneOfMany && drawsUnit(row, NESTING)) && findLabel(row, LABEL_DEPTH, wanted)) return true
         unlabeled[row] = intArrayOf(size, if (before?.get(0) == size) before[1] + 1 else 1)
         return false
     }
@@ -247,6 +247,11 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
         return content.map { unit.getInt(it) }.filter { it != 0 }.distinct().size <= 1 &&
             content.any { isStory(it, nesting - 1) }
     }
+
+    /** True when [row] holds a Bloks unit, itself or in its wrappers. */
+    private fun drawsUnit(row: Any, nesting: Int): Boolean =
+        labels.texts(row).any { LitePayload.isPayload(it.second) } ||
+            nesting > 0 && !scrolls(row) && contentOf(row).let { it.size <= UNIT_SIBLINGS && it.any { inner -> drawsUnit(inner, nesting - 1) } }
 
     private fun findLabel(target: Any, depth: Int, wanted: (String) -> Boolean): Boolean =
         labels.hasText(target, wanted) ||
@@ -302,6 +307,7 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
         private const val LABEL_DEPTH = 12
         private const val LABEL_TRIES = 4
         private const val ENTRY_DEPTH = 4
+        private const val UNIT_SIBLINGS = 6
         private const val ENTRY_TEXTS = 8
 
         private fun load(name: String, loader: ClassLoader) = Class.forName(name, false, loader)

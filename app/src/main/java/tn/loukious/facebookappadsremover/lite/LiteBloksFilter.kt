@@ -258,7 +258,7 @@ internal class LiteAdSignals(actionCodes: Collection<String>) {
         private const val MIN_SEEN = 6
 
         /** `"is_ad": true` or a filled `"ad_id"`, at any depth of string escaping. */
-        private val AD_FIELDS = Regex(
+        val AD_FIELDS = Regex(
             "\"is_ad\\\\*\"\\s*:\\s*true|\"ad_id\\\\*\"\\s*:\\s*(?:\\\\*\")?[1-9][0-9]{4,}",
         )
     }

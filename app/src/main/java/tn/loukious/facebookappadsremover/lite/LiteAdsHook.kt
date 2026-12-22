@@ -86,6 +86,8 @@ internal object LiteAdsHook {
     /** Everything that does not depend on the feed. */
     private fun installExtras(module: XposedInterface, loader: ClassLoader) {
         LiteDarkMode.install(module, darkMode, loader)
+        runCatching { LiteBloksTree.install(module, loader) }
+            .onFailure { L.w(TAG, "newer screens filter not installed", it) }
         if (videoClass.isEmpty()) return
         runCatching {
             val read = Class.forName(videoClass, false, loader).getDeclaredConstructor(String::class.java)
