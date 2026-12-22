@@ -11,6 +11,7 @@ import java.util.WeakHashMap
  *
  * Every row carries a story kind from the server, and feed stories also carry
  * client-side metadata with a category. Either one can mark a row as hidden.
+ * Stories without such a mark are still recognised by their "Sponsored" label.
  *
  * A hidden child is given height 0, which Lite does not render, and what
  * follows moves up by the same amount. Children are never removed: server
@@ -45,6 +46,11 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
     private val notify = container.declaredMethods.single {
         it.name == symbols.notifyMethod && it.parameterTypes.size == 3
     }.apply { isAccessible = true }
+
+    private val labels = LiteLabelFinder(node)
+
+    /** Rows searched for a label without a hit: their size then and the number of tries. */
+    private val unlabeled = Collections.synchronizedMap(WeakHashMap<Any, IntArray>())
 
     /** Containers shown through a binder, which collapses them itself. */
     private val bound = Collections.synchronizedSet(
@@ -152,7 +158,10 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
         val verdicts = rows.map { verdict(it, rules, nesting) }
         val hits = sortedSetOf<Int>()
         for (index in rows.indices) {
-            if (verdicts[index] != Verdict.HIDE) continue
+            if (verdicts[index] != Verdict.HIDE) {
+                if (rules.sponsored && isLabeled(rows[index])) hits += storyAround(rows, index)
+                continue
+            }
             hits += index
             // A story can span several rows of which only some are marked.
             val id = unit.getInt(rows[index])
@@ -170,6 +179,47 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
         return hits
     }
 
+    /** All rows next to [index] that belong to the same story, and the row itself. */
+    private fun storyAround(rows: List<Any>, index: Int): List<Int> {
+        val id = unit.getInt(rows[index])
+        if (id == 0) return listOf(index)
+        fun same(i: Int) = unit.getInt(rows[i]) == id
+        return (index downTo 0).takeWhile(::same) + (index..rows.lastIndex).takeWhile(::same)
+    }
+
+    /**
+     * True when [row] is a story with the ad label on it. A row that is not a
+     * story, such as a whole tab, never counts, whatever it contains.
+     */
+    private fun isLabeled(row: Any): Boolean {
+        if (height.getInt(row) <= 0) return false
+        val size = childrenOf(row).size
+        val before = unlabeled[row]
+        // Texts can arrive after the row, but a scrolling list is bound often.
+        if (before != null && before[0] == size && before[1] >= LABEL_TRIES) return false
+        if (isStory(row, NESTING) && findLabel(row, LABEL_DEPTH)) return true
+        unlabeled[row] = intArrayOf(size, if (before?.get(0) == size) before[1] + 1 else 1)
+        return false
+    }
+
+    private fun isStory(row: Any, nesting: Int): Boolean {
+        if (kind.getByte(row).toInt() != UNSET || unit.getInt(row) != 0 || metadataOf(row) != null) return true
+        if (nesting == 0 || scrolls(row)) return false
+        // One story in wrappers. Several of them are a list.
+        val content = contentOf(row)
+        return content.map { unit.getInt(it) }.filter { it != 0 }.distinct().size <= 1 &&
+            content.any { isStory(it, nesting - 1) }
+    }
+
+    private fun findLabel(target: Any, depth: Int): Boolean =
+        labels.hasLabel(target) ||
+            depth > 0 && target !in bound && !scrolls(target) &&
+            contentOf(target).any { findLabel(it, depth - 1) }
+
+    /** Content taller than its frame scrolls: a list, not a story. */
+    private fun scrolls(target: Any): Boolean =
+        childrenOf(target).any { vertical.of(it) + height.getInt(it) > height.getInt(target) }
+
     private enum class Verdict { HIDE, KEEP, UNKNOWN }
 
     /** From the row's own marks, else from what its content agrees on. */
@@ -181,10 +231,8 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
         if (data != null && isHiddenCategory(data, rules)) return Verdict.HIDE
         if (own != UNSET || data != null) return Verdict.KEEP
         if (nesting == 0) return Verdict.UNKNOWN
-        val content = childrenOf(row)
-        // Content taller than its frame scrolls: a list, not a wrapped story.
-        if (content.any { vertical.of(it) + height.getInt(it) > height.getInt(row) }) return Verdict.UNKNOWN
-        val inner = content.mapTo(HashSet()) { verdict(it, rules, nesting - 1) } - Verdict.UNKNOWN
+        if (scrolls(row)) return Verdict.UNKNOWN
+        val inner = childrenOf(row).mapTo(HashSet()) { verdict(it, rules, nesting - 1) } - Verdict.UNKNOWN
         return when (inner.size) {
             0 -> Verdict.UNKNOWN
             1 -> inner.single()
@@ -203,12 +251,19 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
         if (container.isInstance(row)) (children.invoke(row) as? List<*>)?.filterNotNull().orEmpty()
         else emptyList()
 
+    private fun contentOf(row: Any): List<Any> =
+        (childrenOf(row) + labels.wrappedBy(row)).distinctBy(System::identityHashCode)
+
     companion object {
         const val UNSET = 0
         const val SPONSORED = 2
 
         /** Levels of wrapper to look through for a mark. */
         private const val NESTING = 3
+
+        /** Levels to search for the label, and how often to look at an unchanged row. */
+        private const val LABEL_DEPTH = 12
+        private const val LABEL_TRIES = 4
 
         private fun load(name: String, loader: ClassLoader) = Class.forName(name, false, loader)
 

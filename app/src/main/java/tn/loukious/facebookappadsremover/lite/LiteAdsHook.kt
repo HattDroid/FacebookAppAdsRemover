@@ -195,7 +195,7 @@ internal object LiteAdsHook {
                     LiteBloksFilter.filter(response, ::listAdsBlocked, signals.value::isAd)
                 }.onFailure { L.w(TAG, "list filter failed", it) }.getOrNull()
                 if (signals.isInitialized() && signals.value.distrusted && warned.compareAndSet(false, true)) {
-                    L.w(TAG, "list filter off: most items looked like ads")
+                    L.w(TAG, "one ad signal is off: it matched most items")
                 }
                 if (result == null) return chain.proceed()
                 L.i(TAG, "cut ${result.removed} ad(s) from a list, ${hidden.addAndGet(result.removed)} in total")

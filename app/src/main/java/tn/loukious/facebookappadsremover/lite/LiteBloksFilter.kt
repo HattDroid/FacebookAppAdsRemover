@@ -207,35 +207,49 @@ internal object LiteBloksFilter {
 
 /**
  * Tells whether a Bloks item is an ad, from what only ads carry: the actions
- * that open an advertiser's link, or the ad fields of a video.
+ * that open an advertiser's link, the ad fields of a video, or the ad label.
  *
  * [actionCodes] are the short codes of [ACTIONS] in the running Lite version.
  * The server writes an action as `(code, arguments)`; a string, a nested call or
  * a reference has to follow, so the same letters in a caption do not count.
  */
 internal class LiteAdSignals(actionCodes: Collection<String>) {
-    private val action = Regex(
-        "\\((?:" + (ACTIONS + actionCodes).joinToString("|", transform = Regex::escape) +
-            ")[\\s,]+[\\\\\"(#]",
-        RegexOption.IGNORE_CASE,
+    private val signals = listOf(
+        Signal(
+            Regex(
+                "\\((?:" + (ACTIONS + actionCodes).joinToString("|", transform = Regex::escape) +
+                    ")[\\s,]+[\\\\\"(#]",
+                RegexOption.IGNORE_CASE,
+            ),
+        ),
+        Signal(AD_FIELDS),
+        Signal(LiteAdLabel.QUOTED),
     )
-    private var seen = 0
-    private var ads = 0
 
-    /** Set once most items look like ads, which means the signals no longer hold. */
-    @Volatile
-    var distrusted = false
-        private set
+    /** Set once one of the signals matched most items, which means it no longer tells ads apart. */
+    val distrusted: Boolean get() = signals.any { it.distrusted }
 
-    fun isAd(item: String): Boolean {
-        if (distrusted) return false
-        val ad = action.containsMatchIn(item) || AD_FIELDS.containsMatchIn(item)
-        synchronized(this) {
-            seen++
-            if (ad) ads++
-            if (seen >= MIN_SEEN && ads * 2 > seen) distrusted = true
+    // Every signal has to see every item, so no short cut here.
+    fun isAd(item: String): Boolean = signals.map { it.matches(item) }.any { it }
+
+    private class Signal(private val pattern: Regex) {
+        private var seen = 0
+        private var ads = 0
+
+        @Volatile
+        var distrusted = false
+            private set
+
+        fun matches(item: String): Boolean {
+            if (distrusted) return false
+            val ad = pattern.containsMatchIn(item)
+            synchronized(this) {
+                seen++
+                if (ad) ads++
+                if (seen >= MIN_SEEN && ads * 2 > seen) distrusted = true
+            }
+            return ad && !distrusted
         }
-        return ad && !distrusted
     }
 
     companion object {

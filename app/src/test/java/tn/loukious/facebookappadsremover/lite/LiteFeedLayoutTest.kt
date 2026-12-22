@@ -14,6 +14,7 @@ internal open class FakeNode(
     @JvmField var width: Short = 0,
 ) {
     @JvmField var meta: FakeMetadata? = null
+    @JvmField var parent: FakeNode? = null
     private var savedHeight: Int? = null
     private var savedY: Int? = null
     private var savedX: Int? = null
@@ -40,6 +41,10 @@ internal open class FakeNode(
 
     fun originalX(): Int = savedX ?: x
 }
+
+internal class FakeText(@JvmField var text: String?, unit: Int = 0) : FakeNode(0, unit, 10, 0)
+
+internal class FakeWrapper(@JvmField var content: FakeNode?, @JvmField var next: FakeNode? = null) : FakeNode()
 
 internal class FakeMetadata(@JvmField var key: String?, @JvmField var gap: String?)
 
@@ -84,6 +89,72 @@ class LiteFeedLayoutTest {
         assertEquals(listOf(0 to 100, 100 to 0, 100 to 200), feed.boxes())
         assertEquals(listOf(1 to false, 2 to true), feed.queued)
         assertEquals(100, feed.children()[2].originalY())
+    }
+
+    private fun story(unit: Int, y: Int, text: String?, kind: Byte = 0) =
+        FakeContainer(FakeContainer(FakeText(text), height = 20), kind = kind, height = 100, y = y)
+            .apply { this.unit = unit }
+
+    @Test fun labelMarksAStoryTheServerDidNotTag() {
+        val feed = FakeContainer(story(1, 0, "Sponsored friends"), story(2, 100, "Sponsored · "), story(3, 200, null))
+        assertEquals(1, layout.collapse(feed, ads, queue = false))
+        assertEquals(listOf(0 to 100, 100 to 0, 100 to 100), feed.boxes())
+        assertEquals(0, layout.collapse(feed, ads, queue = false))
+    }
+
+    @Test fun labelTakesAllRowsOfItsStoryEvenWhenTaggedOrganic() {
+        val feed = FakeContainer(
+            story(1, 0, "a"), story(2, 100, "Sponsored", kind = 3), FakeNode(3, 2, 50, 200), FakeNode(3, 4, 30, 250),
+        )
+        assertEquals(2, layout.collapse(feed, ads, queue = false))
+        assertEquals(listOf(0 to 100, 100 to 0, 100 to 0, 100 to 30), feed.boxes())
+    }
+
+    @Test fun labelInsideAPageOrAScrollingListHidesNothingAround() {
+        val tab = FakeContainer(story(1, 0, "Sponsored"), story(2, 100, "a"), height = 200)
+        val page = FakeContainer(FakeNode(1, 9, 500, 0), story(1, 500, "Sponsored"), height = 200, y = 200)
+        val feed = FakeContainer(tab, page)
+        assertEquals(0, layout.collapse(feed, ads, queue = false))
+    }
+
+    @Test fun labelIsFoundInsideWrappers() {
+        val wrapper = FakeWrapper(FakeText("Sponsored")).apply { content!!.parent = this }
+        val feed = FakeContainer(
+            FakeContainer(wrapper, height = 100).apply { unit = 1 }, story(2, 100, "a"),
+        )
+        assertEquals(1, layout.collapse(feed, ads, queue = false))
+        assertEquals(listOf(0 to 0, 0 to 100), feed.boxes())
+    }
+
+    @Test fun referencesOutOfAStoryAreNotFollowed() {
+        val ad = story(2, 100, "Sponsored")
+        val organic = FakeContainer(FakeWrapper(null, next = ad), height = 100).apply { unit = 1 }
+        val feed = FakeContainer(organic, ad)
+        ad.parent = feed
+        organic.children()[0].parent = organic
+        organic.parent = feed
+        assertEquals(1, layout.collapse(feed, ads, queue = false))
+        assertEquals(listOf(0 to 100, 100 to 0), feed.boxes())
+    }
+
+    @Test fun labelIsIgnoredWithAdsAllowed() {
+        val feed = FakeContainer(story(2, 0, "Sponsored"))
+        assertEquals(0, layout.collapse(feed, LiteFeedRules(false, setOf("FB_SHORTS")), queue = false))
+    }
+
+    @Test fun labelThatArrivesLaterStillCounts() {
+        val late = FakeText(null)
+        val feed = FakeContainer(FakeContainer(late, height = 100).apply { unit = 5 })
+        assertEquals(0, layout.collapse(feed, ads, queue = false))
+        late.text = "Sponsored"
+        assertEquals(1, layout.collapse(feed, ads, queue = false))
+    }
+
+    @Test fun onlyTheLabelItselfMatches() {
+        for (yes in listOf("Sponsored", " Sponsored · ", "Sponsored · Paid for by X", "\u200ESponsorisé", "Được tài trợ", "広告"))
+            assertEquals(yes, true, LiteAdLabel.matches(yes))
+        for (no in listOf("", "·", "Sponsored by my dad", "Not sponsored", "sponsoredcontent", "Is this Sponsored"))
+            assertEquals(no, false, LiteAdLabel.matches(no))
     }
 
     @Test fun secondPassChangesNothing() {

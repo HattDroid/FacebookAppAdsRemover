@@ -68,6 +68,8 @@ class LiteBloksFilterTest {
         assertTrue(isAd("(bk.action.fblite.ads.OpenUrlWithLaunchSource, (f 1), \"\")"))
         assertTrue(isAd("""{\"is_ad\":true}"""))
         assertTrue(isAd("""{"ad_id":"120210000000"}"""))
+        assertTrue(isAd("""{\\"text\\":\\"Sponsored\\"}"""))
+        assertFalse(isAd("""{\\"text\\":\\"Sponsored by my dad\\"}"""))
         assertFalse(isAd("that was close (jst kidding)"))
         assertFalse(isAd("(jstx \"a\")"))
         assertFalse(isAd("""{"is_ad":false,"ad_id":"","thread_id":"120210000000"}"""))
@@ -82,5 +84,10 @@ class LiteBloksFilterTest {
         val normal = LiteAdSignals(listOf("jst"))
         repeat(40) { normal.isAd(if (it % 5 == 0) ad else "(f 1)") }
         assertFalse(normal.distrusted)
+        // One signal that wears out does not take the others with it.
+        val mixed = LiteAdSignals(listOf("jst"))
+        repeat(10) { mixed.isAd("""{"text":"Sponsored"}""") }
+        assertFalse(mixed.isAd("""{"text":"Sponsored"}"""))
+        assertTrue(mixed.isAd(ad))
     }
 }

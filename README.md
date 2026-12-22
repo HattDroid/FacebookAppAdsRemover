@@ -4,7 +4,7 @@ Telegram: [Facebook Ads Remover announcements](https://t.me/LoukiousFB)
 
 An LSPosed/Xposed module for `com.facebook.katana` that removes ads using structural DexKit discovery plus guarded, version-specific fast paths.
 
-Original port target: Facebook `576.0.0.42.73`; development/device testing also covers `580.0.0.51.74`, `587.0.0.39.55`, `588.x`/`589.x` and `591.1.0.61.56`. Module `1.28` (versionCode 29). Discovery is primarily structural rather than based on hardcoded obfuscated class names, but an individual hook can still need revision after a Facebook update. Older versions (571 and below) are no longer supported.
+Original port target: Facebook `576.0.0.42.73`; development/device testing also covers `580.0.0.51.74`, `587.0.0.39.55`, `588.x`/`589.x` and `591.1.0.61.56`. Module `1.29` (versionCode 30). Discovery is primarily structural rather than based on hardcoded obfuscated class names, but an individual hook can still need revision after a Facebook update. Older versions (571 and below) are no longer supported.
 
 Version 1.28 adds full Facebook 591 support, **Back leaves the feed**, **Video speed**, a Home-screen **Facebook version detector & supported version list**, an independent **Show repost buttons** toggle (off by default), **LSPatch (Manager & Embedded)** and **Facebook clone** support (with a **long-press Facebook logo** shortcut to open settings), an in-Facebook restart prompt, privacy and download fixes, and keyword filtering across unwrapped GraphQL story text and photo OCR/alt-text descriptions. Existing settings are retained, while discovery caches refresh for the new module version.
 
@@ -261,8 +261,8 @@ Two discovery results are persisted **inside the Facebook process**, and both ar
 
 Enable the module for `com.facebook.lite` in LSPosed/Vector. Lite builds its screens from its own server-driven UI tree, so it has separate hooks in `lite/`, driven by the same switches and category names (`FeedContentRules`) as the main app:
 
-- **Lists and screens:** a row marked sponsored, or of a hidden category, gets height 0 and the rest closes up. **Block News Feed ads** covers every screen Lite builds this way.
-- **Bloks lists:** the Reels viewer loads its pages as JSON. Items that carry an ad action (`bk.action.fblite.ads.*`) or a video's ad fields are cut from the response before Lite parses it, under the Reels, Story or Marketplace ad switch. If most items match, the filter turns itself off.
+- **Lists and screens:** a row marked sponsored, or of a hidden category, gets height 0 and the rest closes up. A story without such a mark counts as an ad when it shows the "Sponsored" label (`LiteAdLabel`). **Block News Feed ads** covers every screen Lite builds this way.
+- **Bloks lists:** the Reels viewer loads its pages as JSON. Items that carry an ad action (`bk.action.fblite.ads.*`), a video's ad fields or the ad label are cut from the response before Lite parses it, under the Reels, Story or Marketplace ad switch. A signal that matches most items is dropped.
 - **Feed cache:** hidden stories are not stored in Lite's `feed_units` table and are left out when it is read.
 - **Preloading:** images and videos of hidden rows are not fetched ahead of time.
 - **Shared hooks:** game ads, screenshots, HDR, Clean URL and external browser use the main app's platform hooks. **Not in Lite:** keyword and AI filters, downloads, AMOLED theme, menu and navigation options.
