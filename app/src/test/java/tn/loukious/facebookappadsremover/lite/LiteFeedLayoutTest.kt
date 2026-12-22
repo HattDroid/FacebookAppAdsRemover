@@ -137,6 +137,40 @@ class LiteFeedLayoutTest {
         assertEquals(listOf(0 to 100, 100 to 0), feed.boxes())
     }
 
+    @Test fun storiesAndReelsWithoutACategoryAreFoundByContent() {
+        val reelsData = "{\"player_suborigin\":\"FB_SHORTS_NATIVE_IN_FEED_UNIT\"}"
+        fun feed() = FakeContainer(
+            story(1, 0, "Create story"), story(2, 100, reelsData), story(3, 200, "my stories"), story(4, 300, "Reels"),
+        )
+        fun hidden(vararg names: String) = feed().let {
+            layout.collapse(it, LiteFeedRules(false, names.toSet()), queue = false)
+            it.children().withIndex().filter { (_, row) -> row.height == 0 }.map { (i, _) -> i }
+        }
+        assertEquals(listOf(0), hidden("FB_STORIES"))
+        assertEquals(listOf(1, 3), hidden("FB_SHORTS"))
+        assertEquals(emptyList<Int>(), hidden("PYMK"))
+    }
+
+    @Test fun styledTextIsReadWithoutItsStyles() {
+        val style = "\\8" + "x".repeat(52)
+        assertEquals("Sponsored", LiteText.plain(style + "Sponsored" + "\\71f"))
+        assertEquals("a\\b", LiteText.plain("a\\/b"))
+        val feed = FakeContainer(story(1, 0, "a"), story(2, 100, style + "Sponsored"))
+        assertEquals(1, layout.collapse(feed, ads, queue = false))
+    }
+
+    @Test fun recordingKeepsNoText() {
+        assertEquals("len12", LiteRecorder.text("Jane Doe 123"))
+        assertEquals("len9/AD", LiteRecorder.text("Sponsored"))
+        val json = "{\"name\":\"Jane\",\"player_suborigin\":\"FB_SHORTS_IN_FEED_UNIT\"}"
+        assertEquals("len${json.length}/REELS/FB_SHORTS_IN_FEED_UNIT/.name/.player_suborigin", LiteRecorder.text(json))
+    }
+
+    @Test fun tabBarsAreNotTakenForATray() {
+        val bar = story(1, 0, "Reels").apply { width = 1080 }
+        assertEquals(0, layout.collapse(FakeContainer(bar), LiteFeedRules(false, setOf("FB_SHORTS")), queue = false))
+    }
+
     @Test fun labelIsIgnoredWithAdsAllowed() {
         val feed = FakeContainer(story(2, 0, "Sponsored"))
         assertEquals(0, layout.collapse(feed, LiteFeedRules(false, setOf("FB_SHORTS")), queue = false))

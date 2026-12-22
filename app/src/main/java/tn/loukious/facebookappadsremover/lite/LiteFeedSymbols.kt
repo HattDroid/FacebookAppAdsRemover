@@ -54,7 +54,7 @@ internal data class LiteFeedSymbols(
     val metadataOwner: String,
     val metadataField: String,
     val metadataClass: String,
-    /** String fields of the metadata, one of which is the gap category. */
+    /** Metadata fields with the story category and the gap category. */
     val metadataStrings: List<String>,
     /**
      * Collects the images and videos below a node for preloading:
@@ -88,6 +88,9 @@ internal data class LiteFeedSymbols(
         private const val ADAPTER_ANCHOR = "trying to insert item to position: "
         private const val REFLOW_ANCHOR = "nre-debug-row-cache-metadata-line"
         private const val FIELD_COUNT = 32
+        private val TEXT_COLUMNS = setOf(
+            "story_key", "qid", "dedup_key", "story_category", "min_gap_index", "sort_key",
+        )
         private const val REQUIRED_COUNT = 25
         private const val PRELOAD_ANCHOR = "prefetch_on_prepush"
         private const val LIST_PARSER_ANCHOR = "Failed to parse component query response (isInitial="
@@ -184,17 +187,27 @@ internal data class LiteFeedSymbols(
             }.reads().one("unit field") {
                 it.declaredClassName == node.name && it.typeName == "int"
             }
-            val metadataType = bridge.findMethod {
+            val metadataReader = bridge.findMethod {
                 matcher {
                     usingStrings("top_pos_cache_score", "min_gap_index")
                     paramTypes("android.database.Cursor")
                 }
-            }.one("metadata reader") { true }.returnTypeName
+            }.one("metadata reader") { true }
+            val metadataType = metadataReader.returnTypeName
             val metadata = rowReads.one("metadata field") { it.typeName == metadataType }
-            val strings = rowReads.filter {
+            // The reader fills the text fields in the order it names the columns.
+            val columns = metadataReader.usingStrings.filter { it in TEXT_COLUMNS }.distinct()
+            val texts = metadataReader.writes().filter {
                 it.declaredClassName == metadataType && it.typeName == "java.lang.String"
-            }.map { it.name }.distinct().sorted()
-            check(strings.isNotEmpty()) { "metadata strings: no match" }
+            }.map { it.name }
+            check(columns.size == TEXT_COLUMNS.size && texts.size == columns.size) {
+                "metadata columns: ${columns.size} names, ${texts.size} fields"
+            }
+            val strings = listOf("story_category", "min_gap_index").map { texts[columns.indexOf(it)] }
+            // The row factory reads the gap category, which confirms the order.
+            check(rowReads.any { it.declaredClassName == metadataType && it.name == strings[1] }) {
+                "metadata columns: order differs"
+            }
 
             val notify = container.methods.one("notify method") {
                 it.returnTypeName == "void" && it.paramTypeNames.size == 3 &&

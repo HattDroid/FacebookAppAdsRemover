@@ -58,11 +58,16 @@ internal object LiteAdsHook {
         if (runCatching { Class.forName(SECONDARY_CLASS, false, loader) }.isFailure) return
         started = true
         val cached = load(context)
-        if (cached != null && install(module, cached, loader)) return
+        if (cached != null && install(module, cached, loader)) {
+            LiteRecorder.start(module, context, "filters running")
+            return
+        }
         // Off the main thread: this can run inside Application.onCreate.
         thread(name = "FBAR-LiteDiscovery", isDaemon = true) {
-            val symbols = discover(context) ?: return@thread
-            if (install(module, symbols, loader)) store(context, symbols)
+            val symbols = discover(context)
+            val ok = symbols != null && install(module, symbols, loader)
+            LiteRecorder.start(module, context, if (ok) "filters running" else "filters could not start")
+            if (ok) store(context, symbols!!)
         }
     }
 
@@ -98,6 +103,7 @@ internal object LiteAdsHook {
     private fun install(module: XposedInterface, symbols: LiteFeedSymbols, loader: ClassLoader): Boolean =
         runCatching {
             val layout = LiteFeedLayout(symbols, loader)
+            LiteRecorder.use(symbols, loader)
             val binder = Class.forName(symbols.binderClass, false, loader)
             val host = Class.forName(symbols.hostClass, false, loader)
             val hostField = binder.getDeclaredField(symbols.hostField).apply { isAccessible = true }
@@ -125,6 +131,7 @@ internal object LiteAdsHook {
 
     private fun hide(layout: LiteFeedLayout, container: Field, host: Any?, queue: Boolean) {
         if (host == null) return
+        LiteRecorder.list(container.get(host))
         report(layout, layout.collapse(container.get(host), LiteFeedRules.current(guard = false), queue), "list")
     }
 
@@ -166,6 +173,7 @@ internal object LiteAdsHook {
             module.hook(method).intercept(object : Hooker {
                 override fun intercept(chain: XposedInterface.Chain): Any? {
                     val result = chain.proceed()
+                    LiteRecorder.screen(chain.args[0])
                     runCatching {
                         val rules = LiteFeedRules.current(guard = true)
                         report(layout, layout.collapseTree(chain.args[0], rules), "screen")
@@ -191,12 +199,14 @@ internal object LiteAdsHook {
         module.hook(method).intercept(object : Hooker {
             override fun intercept(chain: XposedInterface.Chain): Any? {
                 val response = chain.args[0] as? String ?: return chain.proceed()
+                var list: String? = null
                 val result = runCatching {
-                    LiteBloksFilter.filter(response, ::listAdsBlocked, signals.value::isAd)
+                    LiteBloksFilter.filter(response, { list = it; listAdsBlocked(it) }, signals.value::isAd)
                 }.onFailure { L.w(TAG, "list filter failed", it) }.getOrNull()
                 if (signals.isInitialized() && signals.value.distrusted && warned.compareAndSet(false, true)) {
                     L.w(TAG, "one ad signal is off: it matched most items")
                 }
+                LiteRecorder.response(list, response.length, result?.removed ?: 0)
                 if (result == null) return chain.proceed()
                 L.i(TAG, "cut ${result.removed} ad(s) from a list, ${hidden.addAndGet(result.removed)} in total")
                 return chain.proceed(chain.args.toTypedArray().also { it[0] = result.text })
@@ -257,5 +267,8 @@ internal object LiteAdsHook {
             .apply()
     }
 
-    private fun version(context: Context) = "${HostVersion.code(context)}/${BuildConfig.VERSION_CODE}"
+    /** Raise when the lookup itself changes, so that results of an older build are not reused. */
+    private const val SYMBOLS_REVISION = 2
+
+    private fun version(context: Context) = "${HostVersion.code(context)}/${BuildConfig.VERSION_CODE}/$SYMBOLS_REVISION"
 }

@@ -11,7 +11,8 @@ import java.util.WeakHashMap
  *
  * Every row carries a story kind from the server, and feed stories also carry
  * client-side metadata with a category. Either one can mark a row as hidden.
- * Stories without such a mark are still recognised by their "Sponsored" label.
+ * Rows without such a mark are still recognised by what they contain: the
+ * "Sponsored" label, a Reels player or the heading of the Stories tray.
  *
  * A hidden child is given height 0, which Lite does not render, and what
  * follows moves up by the same amount. Children are never removed: server
@@ -33,7 +34,7 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
     private val width = field(node, symbols.widthField)
     private val meta = field(load(symbols.metadataOwner, loader), symbols.metadataField)
 
-    /** The strings Lite itself reads a category number from. */
+    /** The story category and the gap category, as a name or a number. */
     private val categoryNumbers = symbols.metadataStrings.map { field(metadata, it) }
     private val metadataTexts = metadata.declaredFields
         .filter { it.type == String::class.java && !Modifier.isStatic(it.modifiers) }
@@ -159,7 +160,7 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
         val hits = sortedSetOf<Int>()
         for (index in rows.indices) {
             if (verdicts[index] != Verdict.HIDE) {
-                if (rules.sponsored && isLabeled(rows[index])) hits += storyAround(rows, index)
+                if (isLabeled(rows[index], rules, inList = nesting > 0)) hits += storyAround(rows, index)
                 continue
             }
             hits += index
@@ -188,16 +189,25 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
     }
 
     /**
-     * True when [row] is a story with the ad label on it. A row that is not a
-     * story, such as a whole tab, never counts, whatever it contains.
+     * True when [row] is a story with something to hide in it. A row that is
+     * not a story, such as a whole tab, never counts, whatever it contains.
      */
-    private fun isLabeled(row: Any): Boolean {
+    private fun isLabeled(row: Any, rules: LiteFeedRules, inList: Boolean): Boolean {
         if (height.getInt(row) <= 0) return false
+        // A bar with tabs called Stories and Reels is far flatter than a tray.
+        val tray = inList && height.getInt(row) * 5 >= width.getShort(row)
+        val reels = tray && "FB_SHORTS" in rules.categories
+        val stories = tray && "FB_STORIES" in rules.categories
+        if (!rules.sponsored && !reels && !stories) return false
+        val wanted = { text: String ->
+            rules.sponsored && LiteAdLabel.matches(text) || reels && LiteRowMarks.isReels(text) ||
+                stories && LiteRowMarks.isStories(text)
+        }
         val size = childrenOf(row).size
         val before = unlabeled[row]
         // Texts can arrive after the row, but a scrolling list is bound often.
         if (before != null && before[0] == size && before[1] >= LABEL_TRIES) return false
-        if (isStory(row, NESTING) && findLabel(row, LABEL_DEPTH)) return true
+        if (isStory(row, NESTING) && findLabel(row, LABEL_DEPTH, wanted)) return true
         unlabeled[row] = intArrayOf(size, if (before?.get(0) == size) before[1] + 1 else 1)
         return false
     }
@@ -211,10 +221,10 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
             content.any { isStory(it, nesting - 1) }
     }
 
-    private fun findLabel(target: Any, depth: Int): Boolean =
-        labels.hasLabel(target) ||
+    private fun findLabel(target: Any, depth: Int, wanted: (String) -> Boolean): Boolean =
+        labels.hasText(target, wanted) ||
             depth > 0 && target !in bound && !scrolls(target) &&
-            contentOf(target).any { findLabel(it, depth - 1) }
+            contentOf(target).any { findLabel(it, depth - 1, wanted) }
 
     /** Content taller than its frame scrolls: a list, not a story. */
     private fun scrolls(target: Any): Boolean =

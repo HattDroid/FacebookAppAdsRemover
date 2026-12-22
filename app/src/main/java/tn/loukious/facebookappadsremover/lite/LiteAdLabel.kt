@@ -36,6 +36,57 @@ internal object LiteAdLabel {
     )
 }
 
+/** Lite writes styles into its texts: a backslash, a code and the values of that code. */
+internal object LiteText {
+    fun plain(text: String): String {
+        if ('\\' !in text) return text
+        val out = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c != '\\' || i == text.length - 1) {
+                out.append(c)
+            } else {
+                i++
+                if (text[i] == '/') out.append('\\')
+                i += when (text[i]) {
+                    '\u0001', '3', ':' -> 1
+                    '7' -> 2
+                    '8' -> 52
+                    '9' -> 51
+                    else -> 0
+                }
+            }
+            i++
+        }
+        return out.toString()
+    }
+}
+
+/** Marks of Stories and Reels rows that came without a category. */
+internal object LiteRowMarks {
+    /** Where Lite says a video plays, part of the data of the video itself. */
+    private val REELS_PLAYER = Regex("FB_SHORTS\\w*IN_FEED_UNIT")
+
+    private val REELS = setOf(
+        "reels", "reels and short videos", "reels et vidéos courtes", "reels und kurze videos",
+        "reel e video brevi", "reels y videos cortos", "reels e vídeos curtos",
+    )
+    private val STORIES = setOf(
+        "stories", "create story", "create a story", "add to story", "your story",
+        "créer une story", "ajouter à la story", "votre story", "story erstellen",
+        "zu story hinzufügen", "deine story", "crea una storia", "crea storia", "aggiungi alla storia",
+        "la tua storia", "crear historia", "agregar a historia", "añadir a historia", "tu historia", "historias",
+        "criar story", "adicionar ao story", "seu story", "verhaal maken", "je verhaal",
+    )
+
+    fun isReels(text: String) = REELS_PLAYER.containsMatchIn(text) || heading(text) in REELS
+
+    fun isStories(text: String) = heading(text) in STORIES
+
+    private fun heading(text: String) = if (text.length > 40) "" else text.trim().lowercase()
+}
+
 /**
  * Reads the texts of a node and the nodes it wraps. Both sit in different
  * fields per node type: a wrapper holds its content in a field of its own
@@ -72,7 +123,11 @@ internal class LiteLabelFinder(private val node: Class<*>) {
         }
     }
 
-    fun hasLabel(target: Any): Boolean = fieldsOf(target.javaClass).texts.any { field ->
-        (field.get(target) as String?)?.let(LiteAdLabel::matches) == true
+    /** The filled texts of [target] by field name. */
+    fun texts(target: Any): List<Pair<String, String>> = fieldsOf(target.javaClass).texts.mapNotNull { field ->
+        (field.get(target) as String?)?.takeIf { it.isNotEmpty() }?.let { field.name to it }
     }
+
+    fun hasText(target: Any, wanted: (String) -> Boolean): Boolean =
+        fieldsOf(target.javaClass).texts.any { field -> (field.get(target) as String?)?.let { wanted(it) || wanted(LiteText.plain(it)) } == true }
 }
