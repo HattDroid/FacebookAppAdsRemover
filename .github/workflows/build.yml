@@ -33,14 +33,30 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            mkdir -p "$HOME/.android"
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$HOME/.android/debug.keystore"
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signing.keystore"
+            echo "SIGNING_KEYSTORE=$RUNNER_TEMP/signing.keystore" >> "$GITHUB_ENV"
           else
             echo "::notice::DEBUG_KEYSTORE_BASE64 is not set, using a one-off signing key"
           fi
 
       - name: Test and build
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+
+      - name: Check signatures
+        run: |
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          fingerprint() {
+            "$apksigner" verify --print-certs "$1" | sed -n 's/^.*certificate SHA-256 digest: //p' | head -1
+          }
+          debug=$(fingerprint app/build/outputs/apk/debug/*.apk)
+          release=$(fingerprint app/build/outputs/apk/release/*.apk)
+          echo "::notice::Signed with $release"
+          [ -n "$release" ] && [ "$debug" = "$release" ]
+          if [ -n "${SIGNING_KEYSTORE:-}" ]; then
+            key=$(keytool -exportcert -alias androiddebugkey -keystore "$SIGNING_KEYSTORE" \
+              -storepass android | sha256sum | cut -d ' ' -f 1)
+            [ "$release" = "$key" ] || { echo "::error::APK is not signed with the key from the secret"; exit 1; }
+          fi
 
       - name: Upload release APK
         uses: actions/upload-artifact@v7

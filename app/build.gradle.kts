@@ -18,6 +18,12 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // CI passes its key explicitly. The default location depends on variables
+    // such as XDG_CONFIG_HOME, and a key that is not found is silently replaced.
+    System.getenv("SIGNING_KEYSTORE")?.takeIf { it.isNotBlank() }?.let { path ->
+        signingConfigs.getByName("debug").storeFile = file(path)
+    }
+
     buildTypes {
         release {
             // R8 shrinks only third-party UI libraries (Compose, AndroidX):
