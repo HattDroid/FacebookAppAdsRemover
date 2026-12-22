@@ -302,8 +302,11 @@ private fun SupportedVersionsDialog(installed: InstalledFacebookVersion, onDismi
                 )
                 Text(
                     if (installed.packageName == FacebookVersions.LITE_PACKAGE) {
-                        "In Facebook Lite only \"Block News Feed ads\" applies. It was checked against the code of " +
-                            "versions ${FacebookVersions.rangeLabel(installed.packageName)}."
+                        "These switches apply to Facebook Lite: Block News Feed ads (every natively drawn screen), " +
+                            "Block Reels, Story and Marketplace ads (lists loaded by those screens), " +
+                            "Extra feed protection, Block game ads, Hide Threads posts, Hide Reels, Hide suggestions, " +
+                            "Hide People You May Know, Hide Stories in feed, screenshots, HDR and links. Checked against " +
+                            "the code of versions ${FacebookVersions.rangeLabel(installed.packageName)}."
                     } else when (installed.status) {
                         FacebookVersionStatus.TESTED ->
                             "Your installed Facebook version has been tested with this module."

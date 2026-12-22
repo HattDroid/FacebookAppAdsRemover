@@ -259,10 +259,15 @@ Two discovery results are persisted **inside the Facebook process**, and both ar
 
 ## Facebook Lite
 
-- Enable the module for `com.facebook.lite` in LSPosed/Vector. **Block News Feed ads** is the only switch that applies to Lite.
-- Lite builds its feed from its own server-driven UI tree, so it has a separate hook in `lite/`. Each feed row carries a story kind; rows marked sponsored get height 0 and the rows below move up.
-- Discovery was checked against the code of Lite 539, 543 and 544. Lite 513 is too old. On a version it cannot resolve, the module changes nothing.
-- Logs: `adb logcat -s FBAR.Lite`. `story kinds seen so far` lists the kinds in your feed; 2 is sponsored.
+Enable the module for `com.facebook.lite` in LSPosed/Vector. Lite builds its screens from its own server-driven UI tree, so it has separate hooks in `lite/`, driven by the same switches and category names (`FeedContentRules`) as the main app:
+
+- **Lists and screens:** a row marked sponsored, or of a hidden category, gets height 0 and the rest closes up. **Block News Feed ads** covers every screen Lite builds this way.
+- **Bloks lists:** the Reels viewer loads its pages as JSON. Items that carry an ad action (`bk.action.fblite.ads.*`) or a video's ad fields are cut from the response before Lite parses it, under the Reels, Story or Marketplace ad switch. If most items match, the filter turns itself off.
+- **Feed cache:** hidden stories are not stored in Lite's `feed_units` table and are left out when it is read.
+- **Preloading:** images and videos of hidden rows are not fetched ahead of time.
+- **Shared hooks:** game ads, screenshots, HDR, Clean URL and external browser use the main app's platform hooks. **Not in Lite:** keyword and AI filters, downloads, AMOLED theme, menu and navigation options.
+
+Discovery was checked against the code of Lite 539, 543 and 544; 513 is too old. On a version it cannot resolve, feed filtering stays off. Logs: `adb logcat -s FBAR.Lite FBAR.LiteCache`; in `story kinds seen so far`, 2 is sponsored.
 
 ## LSPatch (rootless) & Facebook clones
 

@@ -2,15 +2,17 @@ package tn.loukious.facebookappadsremover.lite
 
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
- * Collapses the sponsored children of one of Lite's scrolling containers.
+ * Collapses hidden children of Lite's containers.
  *
- * Every row carries a story kind. Lite uses it to report viewing time, and
- * fills it from the client-side feed metadata only when the server did not
- * send one, so it also covers ads that arrive without that metadata.
+ * Every row carries a story kind from the server, and feed stories also carry
+ * client-side metadata with a category. Either one can mark a row as hidden.
  *
- * A sponsored child is given height 0, which Lite does not render, and what
+ * A hidden child is given height 0, which Lite does not render, and what
  * follows moves up by the same amount. Children are never removed: server
  * patches address them by index.
  *
@@ -27,76 +29,138 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
     private val kind = field(node, symbols.kindField)
     private val unit = field(node, symbols.unitField)
     private val height = field(node, symbols.heightField)
-    private val y = field(node, symbols.yField)
+    private val width = field(node, symbols.widthField)
     private val meta = field(load(symbols.metadataOwner, loader), symbols.metadataField)
-    private val metaStrings = symbols.metadataStrings.map { field(metadata, it) }
+
+    /** The strings Lite itself reads a category number from. */
+    private val categoryNumbers = symbols.metadataStrings.map { field(metadata, it) }
+    private val metadataTexts = metadata.declaredFields
+        .filter { it.type == String::class.java && !Modifier.isStatic(it.modifiers) }
+        .onEach { it.isAccessible = true }
 
     private val setHeight = method(node, symbols.setHeightMethod, Int::class.javaObjectType)
-    private val setY = method(node, symbols.setYMethod, Int::class.javaObjectType)
-    private val originalY = method(node, symbols.originalYMethod)
+    private val vertical = Axis(symbols.yField, symbols.setYMethod, symbols.originalYMethod)
+    private val horizontal = Axis(symbols.xField, symbols.setXMethod, symbols.originalXMethod)
     private val children = inherited(container, symbols.childrenMethod)
     private val notify = container.declaredMethods.single {
         it.name == symbols.notifyMethod && it.parameterTypes.size == 3
     }.apply { isAccessible = true }
 
+    /** Containers shown through a binder, which collapses them itself. */
+    private val bound = Collections.synchronizedSet(
+        Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
+    )
+
     /** Story kinds seen so far, for the log. */
-    val seenKinds: MutableSet<Int> = java.util.Collections.synchronizedSet(sortedSetOf())
+    val seenKinds: MutableSet<Int> = Collections.synchronizedSet(sortedSetOf())
+
+    private inner class Axis(position: String, setter: String, original: String) {
+        private val position = field(node, position)
+        private val set = method(node, setter, Int::class.javaObjectType)
+        private val original = method(node, original)
+
+        fun of(row: Any): Int = position.getInt(row)
+
+        fun moveBack(row: Any, by: Int) {
+            val current = position.getInt(row)
+            val source = original.invoke(row) as Int
+            // Drops the override, if any, and leaves the original in the field.
+            set.invoke(row, null)
+            position.setInt(row, source - by)
+            if (current != source) set.invoke(row, current - by)
+        }
+    }
 
     /**
-     * Collapses the sponsored children of [target] and returns how many were
-     * newly collapsed. With [queue] the changes are also queued for the
-     * container's binders, which a commit needs and a full bind does not.
+     * Collapses the hidden children of [target], a container shown by a
+     * binder, and returns how many were newly collapsed. With [queue] the
+     * changes are also queued for its binders, which a commit needs and a full
+     * bind does not.
      */
-    fun collapse(target: Any?, queue: Boolean): Int {
-        if (!container.isInstance(target)) return 0
+    fun collapse(target: Any?, rules: LiteFeedRules, queue: Boolean): Int {
+        if (target == null || !container.isInstance(target)) return 0
+        bound += target
+        return collapse(target, rules, queue, NESTING)
+    }
+
+    /**
+     * Collapses hidden nodes anywhere below [root], for screens that are not a
+     * feed list. Only rows that are marked themselves count here: a guess from
+     * their content could take out a whole page.
+     */
+    fun collapseTree(root: Any?, rules: LiteFeedRules): Int {
+        if (root == null || !container.isInstance(root)) return 0
+        var collapsed = if (root in bound) 0 else collapse(root, rules, queue = false, nesting = 0)
+        for (child in childrenOf(root)) {
+            if (container.isInstance(child) && height.getInt(child) > 0) {
+                collapsed += collapseTree(child, rules)
+            }
+        }
+        return collapsed
+    }
+
+    /** True when [row] itself is marked as something to hide. */
+    fun isHidden(row: Any?, rules: LiteFeedRules): Boolean =
+        node.isInstance(row) && verdict(row!!, rules, 0) == Verdict.HIDE
+
+    private fun collapse(target: Any, rules: LiteFeedRules, queue: Boolean, nesting: Int): Int {
+        if (rules.isEmpty) return 0
         val rows = childrenOf(target)
         if (rows.isEmpty()) return 0
-        val sponsored = sponsoredRows(rows)
         var collapsed = 0
         val moved = sortedSetOf<Int>()
-        for (index in sponsored) {
-            val row = rows[index]
-            val size = height.getInt(row)
-            if (size <= 0) continue
-            val bottom = y.getInt(row) + size
-            setHeight.invoke(row, null)
-            height.setInt(row, 0)
-            for (other in rows.indices) {
-                if (other != index && y.getInt(rows[other]) >= bottom) {
-                    moveUp(rows[other], size)
-                    moved += other
-                }
-            }
+        for (index in hiddenRows(rows, rules, nesting)) {
+            if (height.getInt(rows[index]) <= 0) continue
+            moved += close(rows, index)
             collapsed++
-            if (queue) notify.invoke(target, row, index, false)
+            if (queue) notify.invoke(target, rows[index], index, false)
         }
         if (queue) for (index in moved) notify.invoke(target, rows[index], index, true)
         return collapsed
     }
 
-    private fun moveUp(row: Any, by: Int) {
-        val current = y.getInt(row)
-        val original = originalY.invoke(row) as Int
-        // Drops the override, if any, and leaves the original in the field.
-        setY.invoke(row, null)
-        y.setInt(row, original - by)
-        if (current != original) setY.invoke(row, current - by)
+    /** Gives a row height 0, closes the gap and returns the rows that moved. */
+    private fun close(rows: List<Any>, index: Int): List<Int> {
+        val row = rows[index]
+        val top = vertical.of(row)
+        val bottom = top + height.getInt(row)
+        val left = horizontal.of(row)
+        val right = left + width.getShort(row)
+        setHeight.invoke(row, null)
+        height.setInt(row, 0)
+
+        val others = rows.indices.filter { it != index }
+        val visible = others.filter { height.getInt(rows[it]) > 0 }
+        fun sharesBand(i: Int) = vertical.of(rows[i]).let { it < bottom && it + height.getInt(rows[i]) > top }
+        fun isBeside(i: Int) = horizontal.of(rows[i]).let { x ->
+            val size = width.getShort(rows[i])
+            size > 0 && right > left && (x >= right || x + size <= left)
+        }
+        val beside = visible.filter { sharesBand(it) && isBeside(it) }
+        return when {
+            beside.isEmpty() -> others.filter { vertical.of(rows[it]) >= bottom }
+                .onEach { vertical.moveBack(rows[it], bottom - top) }
+            // One sideways row, such as a story tray.
+            visible.all(::sharesBand) -> beside.filter { horizontal.of(rows[it]) >= right }
+                .onEach { horizontal.moveBack(rows[it], right - left) }
+            // A grid: moving anything would overlap the neighbours.
+            else -> emptyList()
+        }
     }
 
-    private fun sponsoredRows(rows: List<Any>): Set<Int> {
-        val kinds = rows.map { kindOf(it, NESTING) }
-        seenKinds += kinds
+    private fun hiddenRows(rows: List<Any>, rules: LiteFeedRules, nesting: Int): Set<Int> {
+        val verdicts = rows.map { verdict(it, rules, nesting) }
         val hits = sortedSetOf<Int>()
         for (index in rows.indices) {
-            if (kinds[index] != SPONSORED) continue
+            if (verdicts[index] != Verdict.HIDE) continue
             hits += index
-            // A story can span several rows of which only some have a kind.
+            // A story can span several rows of which only some are marked.
             val id = unit.getInt(rows[index])
             if (id == 0) continue
             for (step in intArrayOf(-1, 1)) {
                 var next = index + step
-                while (next in rows.indices && kinds[next] == UNSET &&
-                    unit.getInt(rows[next]) == id && metadataOf(rows[next]) == null
+                while (next in rows.indices && verdicts[next] == Verdict.UNKNOWN &&
+                    unit.getInt(rows[next]) == id
                 ) {
                     hits += next
                     next += step
@@ -106,23 +170,31 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
         return hits
     }
 
-    /** The row's own kind, else the one its content agrees on. */
-    private fun kindOf(row: Any, depth: Int): Int {
+    private enum class Verdict { HIDE, KEEP, UNKNOWN }
+
+    /** From the row's own marks, else from what its content agrees on. */
+    private fun verdict(row: Any, rules: LiteFeedRules, nesting: Int): Verdict {
         val own = kind.getByte(row).toInt()
-        if (own != UNSET) return own
-        metadataOf(row)?.let { data ->
-            // The other string is a story key, which is never a bare "5".
-            return if (metaStrings.any { it.get(data) == GAP_SPONSORED }) SPONSORED else OTHER
-        }
-        if (depth == 0) return UNSET
-        val inner = childrenOf(row).mapTo(HashSet()) { kindOf(it, depth - 1) }
-        inner -= UNSET
+        seenKinds += own
+        if (own == SPONSORED && rules.sponsored) return Verdict.HIDE
+        val data = metadataOf(row)
+        if (data != null && isHiddenCategory(data, rules)) return Verdict.HIDE
+        if (own != UNSET || data != null) return Verdict.KEEP
+        if (nesting == 0) return Verdict.UNKNOWN
+        val content = childrenOf(row)
+        // Content taller than its frame scrolls: a list, not a wrapped story.
+        if (content.any { vertical.of(it) + height.getInt(it) > height.getInt(row) }) return Verdict.UNKNOWN
+        val inner = content.mapTo(HashSet()) { verdict(it, rules, nesting - 1) } - Verdict.UNKNOWN
         return when (inner.size) {
-            0 -> UNSET
+            0 -> Verdict.UNKNOWN
             1 -> inner.single()
-            else -> OTHER
+            else -> Verdict.KEEP
         }
     }
+
+    private fun isHiddenCategory(data: Any, rules: LiteFeedRules): Boolean =
+        metadataTexts.any { it.get(data) in rules.categories } ||
+            categoryNumbers.any { it.get(data) in rules.ids }
 
     private fun metadataOf(row: Any): Any? =
         if (meta.declaringClass.isInstance(row)) meta.get(row) else null
@@ -134,12 +206,8 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
     companion object {
         const val UNSET = 0
         const val SPONSORED = 2
-        private const val OTHER = 3
 
-        /** `SPONSORED` in the metadata's own category enum. */
-        private const val GAP_SPONSORED = "5"
-
-        /** Levels of wrapper to look through for a kind. */
+        /** Levels of wrapper to look through for a mark. */
         private const val NESTING = 3
 
         private fun load(name: String, loader: ClassLoader) = Class.forName(name, false, loader)

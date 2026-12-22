@@ -10,10 +10,13 @@ internal open class FakeNode(
     @JvmField var unit: Int = 0,
     @JvmField var height: Int = 0,
     @JvmField var y: Int = 0,
+    @JvmField var x: Int = 0,
+    @JvmField var width: Short = 0,
 ) {
     @JvmField var meta: FakeMetadata? = null
     private var savedHeight: Int? = null
     private var savedY: Int? = null
+    private var savedX: Int? = null
 
     fun setHeight(value: Int?) {
         if (value == null) { savedHeight?.let { height = it }; savedHeight = null; return }
@@ -28,6 +31,14 @@ internal open class FakeNode(
     }
 
     fun originalY(): Int = savedY ?: y
+
+    fun setX(value: Int?) {
+        if (value == null) { savedX?.let { x = it }; savedX = null; return }
+        if (savedX == null) savedX = x
+        x = value
+    }
+
+    fun originalX(): Int = savedX ?: x
 }
 
 internal class FakeMetadata(@JvmField var key: String?, @JvmField var gap: String?)
@@ -52,12 +63,16 @@ class LiteFeedLayoutTest {
         containerClass = FakeContainer::class.java.name,
         notifyMethod = "notifyChild", childrenMethod = "children",
         nodeClass = node, kindField = "kind", unitField = "unit",
-        heightField = "height", yField = "y",
-        setHeightMethod = "setHeight", setYMethod = "setY", originalYMethod = "originalY",
+        heightField = "height", yField = "y", widthField = "width", xField = "x",
+        setHeightMethod = "setHeight", setYMethod = "setY", setXMethod = "setX",
+        originalYMethod = "originalY", originalXMethod = "originalX",
         metadataOwner = node, metadataField = "meta",
         metadataClass = FakeMetadata::class.java.name, metadataStrings = listOf("key", "gap"),
+        preloadClass = "p", preloadMethods = listOf("a", "b"),
     )
     private val layout = LiteFeedLayout(symbols, javaClass.classLoader!!)
+
+    private val ads = LiteFeedRules(true, setOf("SPONSORED"))
 
     private fun FakeContainer.boxes() = children().map { it.y to it.height }
 
@@ -65,7 +80,7 @@ class LiteFeedLayoutTest {
         val feed = FakeContainer(
             FakeNode(1, 1, 100, 0), FakeNode(2, 2, 300, 100), FakeNode(1, 3, 200, 400),
         )
-        assertEquals(1, layout.collapse(feed, queue = true))
+        assertEquals(1, layout.collapse(feed, ads, queue = true))
         assertEquals(listOf(0 to 100, 100 to 0, 100 to 200), feed.boxes())
         assertEquals(listOf(1 to false, 2 to true), feed.queued)
         assertEquals(100, feed.children()[2].originalY())
@@ -73,32 +88,40 @@ class LiteFeedLayoutTest {
 
     @Test fun secondPassChangesNothing() {
         val feed = FakeContainer(FakeNode(2, 1, 300, 0), FakeNode(1, 2, 200, 300))
-        layout.collapse(feed, queue = false)
-        assertEquals(0, layout.collapse(feed, queue = true))
+        layout.collapse(feed, ads, queue = false)
+        assertEquals(0, layout.collapse(feed, ads, queue = true))
         assertEquals(listOf(0 to 0, 0 to 200), feed.boxes())
         assertEquals(emptyList<Pair<Int, Boolean>>(), feed.queued)
     }
 
     @Test fun organicFeedIsUntouched() {
         val feed = FakeContainer(FakeNode(1, 1, 100, 0), FakeNode(0, 0, 50, 100), FakeNode(3, 2, 70, 150))
-        assertEquals(0, layout.collapse(feed, queue = true))
+        assertEquals(0, layout.collapse(feed, ads, queue = true))
         assertEquals(listOf(0 to 100, 100 to 50, 150 to 70), feed.boxes())
     }
 
-    @Test fun metadataIsUsedOnlyWithoutAServerKind() {
-        val ad = FakeNode(0, 1, 100, 0).apply { meta = FakeMetadata("k", "5") }
-        val organic = FakeNode(1, 2, 100, 100).apply { meta = FakeMetadata("k", "5") }
+    @Test fun eitherTheServerKindOrTheCategoryMarksAnAd() {
+        val byNumber = FakeNode(0, 1, 100, 0).apply { meta = FakeMetadata("k", "5") }
+        val byName = FakeNode(3, 2, 100, 100).apply { meta = FakeMetadata("SPONSORED", null) }
         val other = FakeNode(0, 3, 100, 200).apply { meta = FakeMetadata("k", "1") }
-        val feed = FakeContainer(ad, organic, other)
-        assertEquals(1, layout.collapse(feed, queue = false))
-        assertEquals(listOf(0 to 0, 0 to 100, 100 to 100), feed.boxes())
+        val feed = FakeContainer(byNumber, byName, other)
+        assertEquals(2, layout.collapse(feed, ads, queue = false))
+        assertEquals(listOf(0 to 0, 0 to 0, 0 to 100), feed.boxes())
+    }
+
+    @Test fun categorySwitchesWorkWithoutTheAdSwitch() {
+        val reels = FakeNode(1, 1, 100, 0).apply { meta = FakeMetadata("k", "12") }
+        val feed = FakeContainer(reels, FakeNode(2, 2, 50, 100), FakeNode(1, 3, 20, 150))
+        assertEquals(0, layout.collapse(feed, LiteFeedRules(false, emptySet()), queue = false))
+        assertEquals(1, layout.collapse(feed, LiteFeedRules(false, setOf("FB_SHORTS")), queue = false))
+        assertEquals(listOf(0 to 0, 0 to 50, 50 to 20), feed.boxes())
     }
 
     @Test fun wrapperCollapsesOnlyWhenItsContentAgrees() {
         val ad = FakeContainer(FakeNode(2, 1, 80, 0), FakeNode(0, 1, 20, 80), height = 100)
         val mixed = FakeContainer(FakeNode(2, 2, 80, 0), FakeNode(1, 3, 20, 80), height = 100, y = 100)
         val feed = FakeContainer(ad, mixed)
-        assertEquals(1, layout.collapse(feed, queue = false))
+        assertEquals(1, layout.collapse(feed, ads, queue = false))
         assertEquals(listOf(0 to 0, 0 to 100), feed.boxes())
     }
 
@@ -107,27 +130,63 @@ class LiteFeedLayoutTest {
             FakeNode(0, 7, 30, 0), FakeNode(2, 7, 100, 30), FakeNode(0, 7, 20, 130),
             FakeNode(0, 0, 10, 150), FakeNode(1, 7, 50, 160),
         )
-        assertEquals(3, layout.collapse(feed, queue = false))
+        assertEquals(3, layout.collapse(feed, ads, queue = false))
         assertEquals(listOf(0 to 0, 0 to 0, 0 to 0, 0 to 10, 10 to 50), feed.boxes())
     }
 
-    @Test fun rowsBesideAnAdDoNotMove() {
-        val feed = FakeContainer(FakeNode(2, 1, 100, 0), FakeNode(1, 2, 100, 0), FakeNode(1, 3, 50, 100))
-        layout.collapse(feed, queue = false)
-        assertEquals(listOf(0 to 0, 0 to 100, 0 to 50), feed.boxes())
+    @Test fun gridNeighboursAreNeverOverlapped() {
+        val feed = FakeContainer(
+            FakeNode(2, 1, 100, 0, 0, 50), FakeNode(1, 2, 100, 0, 50, 50),
+            FakeNode(1, 3, 100, 100, 0, 50), FakeNode(1, 4, 100, 100, 50, 50),
+        )
+        assertEquals(1, layout.collapse(feed, ads, queue = false))
+        assertEquals(listOf(0 to 0, 0 to 100, 100 to 100, 100 to 100), feed.boxes())
+        assertEquals(listOf(0, 50, 0, 50), feed.children().map { it.x })
+    }
+
+    @Test fun sidewaysRowClosesItsGap() {
+        val tray = FakeContainer(
+            FakeNode(1, 1, 100, 0, 0, 50), FakeNode(2, 2, 100, 0, 50, 50), FakeNode(1, 3, 100, 0, 100, 50),
+        )
+        layout.collapse(tray, ads, queue = false)
+        assertEquals(listOf(0, 50, 50), tray.children().map { it.x })
+        assertEquals(50, tray.children()[2].originalX())
+    }
+
+    @Test fun scrollingListInsideARowIsNotTakenForAnAd() {
+        val list = FakeContainer(FakeNode(2, 1, 300, 0), FakeNode(0, 0, 300, 300), height = 400)
+        assertEquals(0, layout.collapse(FakeContainer(list), ads, queue = false))
+        assertEquals(400, list.height)
+    }
+
+    @Test fun screensAreFilteredAtAnyDepth() {
+        val inner = FakeContainer(FakeNode(2, 1, 60, 0), FakeNode(1, 2, 40, 60), height = 100)
+        val page = FakeContainer(inner, FakeNode(2, 3, 50, 100), FakeNode(1, 4, 50, 150))
+        assertEquals(2, layout.collapseTree(page, ads))
+        assertEquals(listOf(0 to 0, 0 to 40), inner.boxes())
+        assertEquals(listOf(0 to 100, 100 to 0, 100 to 50), page.boxes())
+        assertEquals(0, layout.collapseTree(page, ads))
+    }
+
+    @Test fun screensLeaveListsToTheirBinder() {
+        val feed = FakeContainer(FakeNode(1, 1, 50, 0))
+        layout.collapse(feed, ads, queue = false)
+        feed.children() += FakeNode(2, 2, 70, 50)
+        assertEquals(0, layout.collapseTree(feed, ads))
+        assertEquals(1, layout.collapse(feed, ads, queue = true))
     }
 
     @Test fun activePositionOverrideMovesWithItsOriginal() {
         val moved = FakeNode(1, 2, 50, 100).apply { setY(130) }
         val feed = FakeContainer(FakeNode(2, 1, 100, 0), moved)
-        layout.collapse(feed, queue = false)
+        layout.collapse(feed, ads, queue = false)
         assertEquals(30, moved.y)
         assertEquals(0, moved.originalY())
     }
 
     @Test fun nonContainersAreIgnored() {
-        assertEquals(0, layout.collapse(null, queue = true))
-        assertEquals(0, layout.collapse(FakeNode(2, 1, 100, 0), queue = true))
+        assertEquals(0, layout.collapse(null, ads, queue = true))
+        assertEquals(0, layout.collapse(FakeNode(2, 1, 100, 0), ads, queue = true))
     }
 
     @Test fun symbolsSurviveTheCache() {

@@ -46,6 +46,7 @@ import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import org.luckypray.dexkit.DexKitBridge
 import tn.loukious.facebookappadsremover.lite.LiteAdsHook
+import tn.loukious.facebookappadsremover.lite.LiteFeedCache
 import tn.loukious.facebookappadsremover.core.ProcessFilter
 import java.io.File
 import java.lang.reflect.Method
@@ -203,6 +204,21 @@ class ModuleMain : XposedModule() {
             if (module != null && app is Context) {
                 runCatching { Settings.init(module, app) }
                     .onFailure { L.e(TAG, "Settings init failed, using defaults", it) }
+                // Platform methods only: the same hooks as in the main app.
+                val shared = listOf<Pair<String, () -> Unit>>(
+                    "feed cache" to { LiteFeedCache.install(module) },
+                    "HDR" to { HdrHook.install(module) },
+                    "game ads" to { GameAdsHook.installEarly(module, app) },
+                    "privacy" to {
+                        (app as? Application)?.let(PrivacyHook::init)
+                        PrivacyHook.install(module)
+                    },
+                    "clean links" to { CleanUrlHook.install(module) },
+                    "external browser" to { ExternalBrowserHook.install(module, app) },
+                )
+                for ((name, install) in shared) {
+                    runCatching(install).onFailure { L.e(TAG, "Lite $name hook failed", it) }
+                }
                 runCatching {
                     LiteAdsHook.start(module, app) { module.findSecondaryDexZip(app) }
                 }.onFailure { L.e(TAG, "Lite hook failed", it) }

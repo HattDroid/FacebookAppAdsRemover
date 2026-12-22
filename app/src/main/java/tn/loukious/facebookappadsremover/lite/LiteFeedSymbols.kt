@@ -41,40 +41,69 @@ internal data class LiteFeedSymbols(
     val unitField: String,
     val heightField: String,
     val yField: String,
+    val widthField: String,
+    val xField: String,
     /** `(Integer)`: overrides the value; null restores the original. */
     val setHeightMethod: String,
     val setYMethod: String,
+    val setXMethod: String,
     /** `() -> int`: the value without any override. */
     val originalYMethod: String,
+    val originalXMethod: String,
     /** Class and field of the client-side feed metadata of a story. */
     val metadataOwner: String,
     val metadataField: String,
     val metadataClass: String,
     /** String fields of the metadata, one of which is the gap category. */
     val metadataStrings: List<String>,
+    /**
+     * Collects the images and videos below a node for preloading:
+     * `static (collector, context, node)`. Empty when not found.
+     */
+    val preloadClass: String = "",
+    val preloadMethods: List<String> = emptyList(),
+    /** Applies a server patch or a full tree to a screen. Empty when not found. */
+    val screenReaderClass: String = "",
+    val screenReaderMethods: List<String> = emptyList(),
+    /**
+     * Parses the raw response of a Bloks list, its first argument. Empty when
+     * not found, like [actionsClass]: the class with the action name table.
+     */
+    val listParserClass: String = "",
+    val listParserMethod: String = "",
+    val actionsClass: String = "",
 ) {
     fun encode(): String = listOf(
         binderClass, commitMethod, hostField, hostClass, bindMethod, containerField,
         containerClass, notifyMethod, childrenMethod, nodeClass, kindField, unitField,
-        heightField, yField, setHeightMethod, setYMethod, originalYMethod,
-        metadataOwner, metadataField, metadataClass, metadataStrings.joinToString(","),
+        heightField, yField, widthField, xField, setHeightMethod, setYMethod, setXMethod,
+        originalYMethod, originalXMethod, metadataOwner, metadataField, metadataClass,
+        metadataStrings.joinToString(","), preloadClass, preloadMethods.joinToString(","),
+        screenReaderClass, screenReaderMethods.joinToString(","),
+        listParserClass, listParserMethod, actionsClass,
     ).joinToString(";")
 
     companion object {
         private const val COMMIT_ANCHOR = "err = wrong start index "
         private const val ADAPTER_ANCHOR = "trying to insert item to position: "
         private const val REFLOW_ANCHOR = "nre-debug-row-cache-metadata-line"
-        private const val FIELD_COUNT = 21
+        private const val FIELD_COUNT = 32
+        private const val REQUIRED_COUNT = 25
+        private const val PRELOAD_ANCHOR = "prefetch_on_prepush"
+        private const val LIST_PARSER_ANCHOR = "Failed to parse component query response (isInitial="
 
         fun decode(text: String): LiteFeedSymbols? {
             val p = text.split(';')
-            if (p.size != FIELD_COUNT || p.any { it.isBlank() }) return null
+            if (p.size != FIELD_COUNT || p.take(REQUIRED_COUNT).any { it.isBlank() }) return null
             return LiteFeedSymbols(
                 p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10],
                 p[11], p[12], p[13], p[14], p[15], p[16], p[17], p[18], p[19],
-                p[20].split(','),
+                p[20], p[21], p[22], p[23], p[24].names(), p[25], p[26].names(), p[27], p[28].names(),
+                p[29], p[30], p[31],
             )
         }
+
+        private fun String.names() = split(',').filter { it.isNotEmpty() }
 
         /** Throws [IllegalStateException] naming the first step that did not match. */
         fun find(bridge: DexKitBridge): LiteFeedSymbols {
@@ -120,13 +149,22 @@ internal data class LiteFeedSymbols(
             val yField = node.methods.one("position setter body") {
                 it.name == setY.name && it.paramTypeNames == setY.paramTypeNames
             }.writes().one("position field") { it.typeName == "int" }
-            val originalY = node.methods.one("original position getter") { m ->
-                m.returnTypeName == "int" && m.paramTypeNames.isEmpty() &&
-                    m.reads().let { read ->
-                        read.any { it.descriptor == yField.descriptor } &&
-                            read.any { it.typeName == "java.util.Map" }
+            val originalY = node.originalGetter(yField)
+            // Besides height and y, only x has both an Integer setter and a
+            // getter for the value before overrides. Width is the only Short.
+            val known = setOf(heightField.descriptor, yField.descriptor)
+            val setX = node.methods.one("x setter") { m ->
+                m.returnTypeName == "void" && m.paramTypeNames == listOf("java.lang.Integer") &&
+                    m.writes().any { field ->
+                        field.typeName == "int" && field.descriptor !in known &&
+                            node.methods.any { it.isOriginalGetter(field) }
                     }
             }
+            val xField = setX.writes().one("x field") { it.typeName == "int" }
+            val widthField = node.methods.one("width setter") { m ->
+                m.returnTypeName == "void" && m.paramTypeNames == listOf("java.lang.Short") &&
+                    m.writes().any { it.typeName == "short" }
+            }.writes().one("width field") { it.typeName == "short" }
 
             // The adapter turns one node into one row and works out the story
             // kind: the byte from the server, else the feed metadata.
@@ -162,6 +200,11 @@ internal data class LiteFeedSymbols(
                 it.returnTypeName == "void" && it.paramTypeNames.size == 3 &&
                     it.paramTypeNames[1] == "int" && it.paramTypeNames[2] == "boolean"
             }
+            // Extra layers: worth having, but the feed works without them.
+            val preload = runCatching { findPreload(bridge) }.getOrDefault(emptyList())
+            val reader = runCatching { findScreenReader(container) }.getOrDefault(emptyList())
+            val listParser = runCatching { findListParser(bridge) }.getOrNull()
+            val actions = runCatching { findActions(bridge) }.getOrNull()
             return LiteFeedSymbols(
                 binderClass = binder.name,
                 commitMethod = commit.name,
@@ -177,15 +220,80 @@ internal data class LiteFeedSymbols(
                 unitField = unit.name,
                 heightField = heightField.name,
                 yField = yField.name,
+                widthField = widthField.name,
+                xField = xField.name,
                 setHeightMethod = setHeight.name,
                 setYMethod = setY.name,
+                setXMethod = setX.name,
                 originalYMethod = originalY.name,
+                originalXMethod = node.originalGetter(xField).name,
                 metadataOwner = metadata.declaredClassName,
                 metadataField = metadata.name,
                 metadataClass = metadataType,
                 metadataStrings = strings,
+                preloadClass = preload.firstOrNull()?.declaredClassName.orEmpty(),
+                preloadMethods = preload.map { it.name },
+                screenReaderClass = reader.firstOrNull()?.declaredClassName.orEmpty(),
+                screenReaderMethods = reader.map { it.name },
+                listParserClass = listParser?.declaredClassName.orEmpty(),
+                listParserMethod = listParser?.name.orEmpty(),
+                actionsClass = actions.orEmpty(),
             )
         }
+
+        /** The value before any override: reads the field and the override map. */
+        private fun ClassData.originalGetter(field: FieldData) =
+            methods.one("original getter of ${field.name}") { it.isOriginalGetter(field) }
+
+        private fun MethodData.isOriginalGetter(field: FieldData) =
+            returnTypeName == "int" && paramTypeNames.isEmpty() && reads().let { read ->
+                read.any { it.descriptor == field.descriptor } &&
+                    read.any { it.typeName == "java.util.Map" }
+            }
+
+        /** One collector for content about to show, one for content pushed ahead of time. */
+        private fun findPreload(bridge: DexKitBridge): List<MethodData> {
+            val ahead = bridge.methodUsing(PRELOAD_ANCHOR).one("preload") {
+                it.isStatic() && it.paramTypeNames.size == 3 && it.returnTypeName == "void"
+            }
+            val shown = ahead.declaredClass.orFail("preload class").methods.one("preload shown") {
+                it.isStatic() && it.paramTypeNames == ahead.paramTypeNames &&
+                    it.returnTypeName == ahead.paramTypeNames[0]
+            }
+            return listOf(shown, ahead)
+        }
+
+        /**
+         * The patch reader makes all positions relative, applies the patch and
+         * restores them, through two container methods that call themselves.
+         */
+        private fun findScreenReader(container: ClassData): List<MethodData> {
+            val passes = container.methods.filter { m ->
+                m.returnTypeName == "void" && m.paramTypeNames.isEmpty() &&
+                    m.invokes.any { it.descriptor == m.descriptor }
+            }
+            val patch = passes.flatMap { it.callers }.distinctBy { it.descriptor }
+                .one("screen patch") { m ->
+                    m.returnTypeName == "void" && m.paramTypeNames.size == 2 && passes.count { pass ->
+                        m.invokes.any { it.descriptor == pass.descriptor }
+                    } >= 2
+                }
+            val full = patch.declaredClass.orFail("screen reader").methods.one("screen tree") {
+                !it.isStatic() && it.returnTypeName == "void" && it.paramTypeNames.size == 2 &&
+                    it.paramTypeNames[1] == patch.paramTypeNames[1] && it.descriptor != patch.descriptor
+            }
+            return listOf(patch, full)
+        }
+
+        private fun findListParser(bridge: DexKitBridge): MethodData =
+            bridge.methodUsing(LIST_PARSER_ANCHOR).one("list parser") {
+                it.isStatic() && it.returnTypeName == "java.util.List" &&
+                    it.paramTypeNames.firstOrNull() == "java.lang.String"
+            }
+
+        private fun findActions(bridge: DexKitBridge): String =
+            bridge.methodUsing(LiteAdSignals.OPEN_LINK).map { it.declaredClassName }.distinct()
+                .one("action table") { true }
 
         private fun DexKitBridge.methodUsing(literal: String): List<MethodData> =
             findMethod { matcher { usingStrings(literal) } }

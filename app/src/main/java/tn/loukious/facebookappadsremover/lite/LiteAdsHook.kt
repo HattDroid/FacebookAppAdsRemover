@@ -11,11 +11,13 @@ import tn.loukious.facebookappadsremover.core.HostVersion
 import tn.loukious.facebookappadsremover.core.L
 import tn.loukious.facebookappadsremover.core.Settings
 import java.lang.reflect.Field
+import java.lang.reflect.Modifier
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /**
- * Hides sponsored posts in Facebook Lite (`com.facebook.lite`).
+ * Hides sponsored and other unwanted posts in Facebook Lite (`com.facebook.lite`).
  *
  * Lite shares no feed code with the main app, so none of the other feed hooks
  * apply. See [LiteFeedLayout] for how ads are told apart and hidden.
@@ -98,12 +100,121 @@ internal object LiteAdsHook {
                 hide(layout, containerField, hostField.get(chain.thisObject), queue = true)
             })
             L.i(TAG, "sponsored post filter installed")
+            runCatching { installPreload(module, symbols, loader, layout) }
+                .onFailure { L.w(TAG, "preload filter failed to install", it) }
+            runCatching { installScreens(module, symbols, loader, layout) }
+                .onFailure { L.w(TAG, "screen filter failed to install", it) }
+            runCatching { installLists(module, symbols, loader) }
+                .onFailure { L.w(TAG, "list filter failed to install", it) }
         }.onFailure { L.e(TAG, "sponsored post filter failed to install", it) }.isSuccess
 
     private fun hide(layout: LiteFeedLayout, container: Field, host: Any?, queue: Boolean) {
-        if (host == null || !Settings.getBoolean(Settings.ADS_NEWS_FEED, true)) return
-        val count = layout.collapse(container.get(host), queue)
-        if (count > 0) L.i(TAG, "hid $count sponsored row(s), ${hidden.addAndGet(count)} in total")
+        if (host == null) return
+        report(layout, layout.collapse(container.get(host), LiteFeedRules.current(guard = false), queue), "list")
+    }
+
+    /** Skips the media of hidden rows, which Lite would otherwise download ahead of time. */
+    private fun installPreload(
+        module: XposedInterface, symbols: LiteFeedSymbols, loader: ClassLoader, layout: LiteFeedLayout,
+    ) {
+        if (symbols.preloadMethods.isEmpty()) return L.w(TAG, "preload filter not available")
+        val owner = Class.forName(symbols.preloadClass, false, loader)
+        for (method in owner.declaredMethods) {
+            if (method.name !in symbols.preloadMethods || method.parameterCount != 3 ||
+                !Modifier.isStatic(method.modifiers)
+            ) continue
+            val collector = method.parameterTypes[0]
+            val returnsCollector = method.returnType == collector
+            if (!returnsCollector && method.returnType != Void.TYPE) continue
+            module.hook(method).intercept(object : Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    val skip = runCatching {
+                        layout.isHidden(chain.args[2], LiteFeedRules.current(guard = true))
+                    }.getOrDefault(false)
+                    return if (!skip) chain.proceed() else if (returnsCollector) chain.args[0] else null
+                }
+            })
+        }
+        L.i(TAG, "preload filter installed")
+    }
+
+    /** Filters every screen after the server sent or changed it, before it is shown. */
+    private fun installScreens(
+        module: XposedInterface, symbols: LiteFeedSymbols, loader: ClassLoader, layout: LiteFeedLayout,
+    ) {
+        if (symbols.screenReaderMethods.isEmpty()) return L.w(TAG, "screen filter not available")
+        val owner = Class.forName(symbols.screenReaderClass, false, loader)
+        for (method in owner.declaredMethods) {
+            if (method.name !in symbols.screenReaderMethods || method.parameterCount != 2 ||
+                method.returnType != Void.TYPE || Modifier.isStatic(method.modifiers)
+            ) continue
+            module.hook(method).intercept(object : Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    val result = chain.proceed()
+                    runCatching {
+                        val rules = LiteFeedRules.current(guard = true)
+                        report(layout, layout.collapseTree(chain.args[0], rules), "screen")
+                    }.onFailure { L.w(TAG, "screen filter failed", it) }
+                    return result
+                }
+            })
+        }
+        L.i(TAG, "screen filter installed")
+    }
+
+    /** Cuts ads out of Reels and other Bloks lists before Lite parses the response. */
+    private fun installLists(module: XposedInterface, symbols: LiteFeedSymbols, loader: ClassLoader) {
+        if (symbols.listParserMethod.isEmpty()) return L.w(TAG, "list filter not available")
+        val owner = Class.forName(symbols.listParserClass, false, loader)
+        val method = owner.declaredMethods.single {
+            it.name == symbols.listParserMethod && it.returnType == List::class.java &&
+                it.parameterTypes.firstOrNull() == String::class.java
+        }
+        // The table is large: read it with the first response, off the main thread.
+        val signals = lazy { LiteAdSignals(actionCodes(symbols.actionsClass, loader)) }
+        val warned = AtomicBoolean()
+        module.hook(method).intercept(object : Hooker {
+            override fun intercept(chain: XposedInterface.Chain): Any? {
+                val response = chain.args[0] as? String ?: return chain.proceed()
+                val result = runCatching {
+                    LiteBloksFilter.filter(response, ::listAdsBlocked, signals.value::isAd)
+                }.onFailure { L.w(TAG, "list filter failed", it) }.getOrNull()
+                if (signals.isInitialized() && signals.value.distrusted && warned.compareAndSet(false, true)) {
+                    L.w(TAG, "list filter off: most items looked like ads")
+                }
+                if (result == null) return chain.proceed()
+                L.i(TAG, "cut ${result.removed} ad(s) from a list, ${hidden.addAndGet(result.removed)} in total")
+                return chain.proceed(chain.args.toTypedArray().also { it[0] = result.text })
+            }
+        })
+        L.i(TAG, "list filter installed")
+    }
+
+    /** The codes this Lite version uses for the ad actions, as the server writes them. */
+    private fun actionCodes(actionsClass: String, loader: ClassLoader): List<String> = runCatching {
+        Class.forName(actionsClass, true, loader).declaredFields
+            .filter { Modifier.isStatic(it.modifiers) && Map::class.java.isAssignableFrom(it.type) }
+            .flatMap { field ->
+                field.isAccessible = true
+                val table = field.get(null) as? Map<*, *>
+                LiteAdSignals.ACTIONS.mapNotNull { (table?.get(it) as? Int)?.toString(36) }
+            }.distinct()
+    }.onFailure { L.w(TAG, "action table not readable", it) }.getOrDefault(emptyList())
+        .also { L.i(TAG, "ad actions: $it") }
+
+    /** Follow-up messages carry no app id; only the Reels viewer streams them. */
+    private fun listAdsBlocked(appId: String?): Boolean = Settings.getBoolean(
+        when {
+            appId == null || "reels" in appId || "shorts" in appId -> Settings.ADS_REELS
+            "stories" in appId || "story" in appId -> Settings.ADS_STORIES
+            "marketplace" in appId -> Settings.ADS_MARKETPLACE
+            else -> Settings.ADS_NEWS_FEED
+        },
+        true,
+    )
+
+    private fun report(layout: LiteFeedLayout, count: Int, source: String) {
+        if (count > 0) L.i(TAG, "hid $count row(s) in a $source, ${hidden.addAndGet(count)} in total")
         val kinds = synchronized(layout.seenKinds) { layout.seenKinds.toList() }
         synchronized(loggedKinds) {
             if (loggedKinds.addAll(kinds)) L.i(TAG, "story kinds seen so far: $loggedKinds")
