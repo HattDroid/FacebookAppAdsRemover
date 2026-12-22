@@ -257,6 +257,13 @@ Two discovery results are persisted **inside the Facebook process**, and both ar
 - Read them with `adb logcat -s FacebookAppAdsRemover FBAR.Discovery`; every hook has its own `FBAR.*` tag.
 - Captured media URLs are logged only in debug builds, and Clean URL never logs the links it rewrites. Everything else is **not** gated behind `BuildConfig.DEBUG`: release builds are as loud as debug ones. Gating it is an open item.
 
+## Facebook Lite
+
+- Enable the module for `com.facebook.lite` in LSPosed/Vector. **Block News Feed ads** is the only switch that applies to Lite.
+- Lite builds its feed from its own server-driven UI tree, so it has a separate hook in `lite/`. Each feed row carries a story kind; rows marked sponsored get height 0 and the rows below move up.
+- Discovery was checked against the code of Lite 539, 543 and 544. Lite 513 is too old. On a version it cannot resolve, the module changes nothing.
+- Logs: `adb logcat -s FBAR.Lite`. `story kinds seen so far` lists the kinds in your feed; 2 is sponsored.
+
 ## LSPatch (rootless) & Facebook clones
 
 - **Cloned Facebook packages** (e.g. App Cloner or renamed packages) are supported without `staticScope` lock-in: enable the module for your clone package in LSPosed/Vector or patch it with LSPatch. Hooks detect `FacebookApplication` structurally instead of requiring the exact `com.facebook.katana` package name.
@@ -266,7 +273,7 @@ Two discovery results are persisted **inside the Facebook process**, and both ar
 ## Build
 
 - Android app module: `app`
-- Host package: `com.facebook.katana`
+- Host packages: `com.facebook.katana`, `com.facebook.lite`
 - Application ID: `tn.loukious.facebookappadsremover`
 
 Build the debug APK with:

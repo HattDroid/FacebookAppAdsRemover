@@ -44,4 +44,13 @@ class FacebookVersionsTest {
             assertNull(result.major)
         }
     }
+
+    @Test fun liteUsesItsOwnVersionRange() {
+        fun status(version: String) =
+            FacebookVersions.classify(version, packageName = FacebookVersions.LITE_PACKAGE).status
+        assertEquals(FacebookVersionStatus.UNSUPPORTED, status("513.0.0.1.1"))
+        assertEquals(FacebookVersionStatus.SUPPORTED, status("539.0.0.1.1"))
+        assertEquals(FacebookVersionStatus.SUPPORTED, status("544.0.0.1.1"))
+        assertEquals(FacebookVersionStatus.NEWER, status("591.1.0.61.56"))
+    }
 }

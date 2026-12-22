@@ -45,6 +45,7 @@ import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import org.luckypray.dexkit.DexKitBridge
+import tn.loukious.facebookappadsremover.lite.LiteAdsHook
 import tn.loukious.facebookappadsremover.core.ProcessFilter
 import java.io.File
 import java.lang.reflect.Method
@@ -123,6 +124,7 @@ class ModuleMain : XposedModule() {
 
     override fun onPackageReady(param: PackageReadyParam) {
         if (!param.isFirstPackage) return
+        if (hookLite(param)) return
         // Accept both official com.facebook.katana and renamed/cloned packages
         // (e.g. App Cloner / LSPatch clones) by checking for FacebookApplication
         // in the bootstrap classloader instead of hardcoding the package name.
@@ -168,6 +170,45 @@ class ModuleMain : XposedModule() {
 
         hook(onCreate).intercept(AppCreatedHooker)
         L.i(TAG, "Hooked ${onCreate.declaringClass.name}.onCreate")
+    }
+
+    /**
+     * Facebook Lite has its own application class and shares no feed code with
+     * the main app, so it gets its own hook and none of the others. Returns
+     * true when this process belongs to Lite or a renamed clone of it.
+     */
+    private fun hookLite(param: PackageReadyParam): Boolean {
+        val appClass = runCatching {
+            Class.forName(LiteAdsHook.APP_CLASS, false, param.classLoader)
+        }.getOrNull()
+        if (appClass == null) {
+            if (param.packageName == LiteAdsHook.PACKAGE) {
+                L.e(TAG, "${LiteAdsHook.APP_CLASS} not found in bootstrap classloader, aborting")
+                return true
+            }
+            return false
+        }
+        hostPackageName = param.packageName
+        if (ProcessFilter.isSkipped(processName, hostPackageName)) return true
+        hook(appClass.getDeclaredMethod("onCreate")).intercept(LiteCreatedHooker)
+        L.i(TAG, "Facebook Lite ready (${param.packageName})")
+        return true
+    }
+
+    private object LiteCreatedHooker : Hooker {
+        override fun intercept(chain: XposedInterface.Chain): Any? {
+            val result = chain.proceed()
+            val module = L.module
+            val app = chain.thisObject
+            if (module != null && app is Context) {
+                runCatching { Settings.init(module, app) }
+                    .onFailure { L.e(TAG, "Settings init failed, using defaults", it) }
+                runCatching {
+                    LiteAdsHook.start(module, app) { module.findSecondaryDexZip(app) }
+                }.onFailure { L.e(TAG, "Lite hook failed", it) }
+            }
+            return result
+        }
     }
 
     /** Runs after FacebookApplication.onCreate: the secondary dexes are loaded. */

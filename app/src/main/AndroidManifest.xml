@@ -12,6 +12,7 @@
     <!-- Broadcasts to Facebook and LSPatch manager push discovery need package visibility (API 30+). -->
     <queries>
         <package android:name="com.facebook.katana" />
+        <package android:name="com.facebook.lite" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="fb" />
@@ -37,7 +38,7 @@
             android:value="@string/module_description" />
         <meta-data
             android:name="xposedscope"
-            android:value="com.facebook.katana" />
+            android:value="com.facebook.katana;com.facebook.lite" />
 
         <activity
             android:name=".ui.MainActivity"

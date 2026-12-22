@@ -43,6 +43,7 @@ data class InstalledFacebookVersion(
  */
 object FacebookVersions {
     const val FACEBOOK_PACKAGE = "com.facebook.katana"
+    const val LITE_PACKAGE = "com.facebook.lite"
     const val MIN_SUPPORTED_MAJOR = 576
     const val MAX_TESTED_MAJOR = 591
     const val SUPPORTED_RANGE_LABEL = "$MIN_SUPPORTED_MAJOR–$MAX_TESTED_MAJOR"
@@ -55,6 +56,17 @@ object FacebookVersions {
         TestedFacebookVersion("580.0.0.51.74", 580),
         TestedFacebookVersion("576.0.0.42.73", 576, "Original port target"),
     )
+
+    /** Facebook Lite has its own version numbers. */
+    const val LITE_MIN_SUPPORTED_MAJOR = 539
+    const val LITE_MAX_CHECKED_MAJOR = 544
+
+    fun rangeLabel(packageName: String): String =
+        if (packageName == LITE_PACKAGE) "$LITE_MIN_SUPPORTED_MAJOR to $LITE_MAX_CHECKED_MAJOR"
+        else SUPPORTED_RANGE_LABEL
+
+    fun appName(packageName: String): String =
+        if (packageName == LITE_PACKAGE) "Facebook Lite" else "Facebook"
 
     /**
      * Resolves all candidate Facebook packages (stock `com.facebook.katana`,
@@ -72,7 +84,7 @@ object FacebookVersions {
             val probe = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("fb://feed"))
             context.packageManager.queryIntentActivities(probe, 0)
                 .mapNotNull { it.activityInfo?.packageName }
-                .filter { it.isNotBlank() && it != context.packageName && it != "com.facebook.lite" && it != "com.facebook.orca" }
+                .filter { it.isNotBlank() && it != context.packageName && it != LITE_PACKAGE && it != "com.facebook.orca" }
                 .forEach(candidates::add)
         }
         return candidates.filter { pkg ->
@@ -112,6 +124,11 @@ object FacebookVersions {
         val major = parseMajor(normalized)
         val status = when {
             normalized == null || major == null -> FacebookVersionStatus.UNKNOWN
+            packageName == LITE_PACKAGE -> when {
+                major < LITE_MIN_SUPPORTED_MAJOR -> FacebookVersionStatus.UNSUPPORTED
+                major > LITE_MAX_CHECKED_MAJOR -> FacebookVersionStatus.NEWER
+                else -> FacebookVersionStatus.SUPPORTED
+            }
             TESTED.any { it.matches(normalized) } -> FacebookVersionStatus.TESTED
             major in MIN_SUPPORTED_MAJOR..MAX_TESTED_MAJOR -> FacebookVersionStatus.SUPPORTED
             major > MAX_TESTED_MAJOR -> FacebookVersionStatus.NEWER

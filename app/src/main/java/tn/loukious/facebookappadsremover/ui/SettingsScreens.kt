@@ -301,7 +301,10 @@ private fun SupportedVersionsDialog(installed: InstalledFacebookVersion, onDismi
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    when (installed.status) {
+                    if (installed.packageName == FacebookVersions.LITE_PACKAGE) {
+                        "In Facebook Lite only \"Block News Feed ads\" applies. It was checked against the code of " +
+                            "versions ${FacebookVersions.rangeLabel(installed.packageName)}."
+                    } else when (installed.status) {
                         FacebookVersionStatus.TESTED ->
                             "Your installed Facebook version has been tested with this module."
                         FacebookVersionStatus.SUPPORTED ->
