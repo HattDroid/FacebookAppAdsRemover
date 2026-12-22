@@ -61,10 +61,6 @@ object FacebookVersions {
     const val LITE_MIN_SUPPORTED_MAJOR = 539
     const val LITE_MAX_CHECKED_MAJOR = 544
 
-    fun rangeLabel(packageName: String): String =
-        if (packageName == LITE_PACKAGE) "$LITE_MIN_SUPPORTED_MAJOR to $LITE_MAX_CHECKED_MAJOR"
-        else SUPPORTED_RANGE_LABEL
-
     fun appName(packageName: String): String =
         if (packageName == LITE_PACKAGE) "Facebook Lite" else "Facebook"
 
@@ -87,9 +83,10 @@ object FacebookVersions {
                 .filter { it.isNotBlank() && it != context.packageName && it != LITE_PACKAGE && it != "com.facebook.orca" }
                 .forEach(candidates::add)
         }
-        return candidates.filter { pkg ->
-            runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
-        }
+        fun installed(pkg: String) = runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
+        return candidates.filter(::installed)
+            // The module scope is not known until the framework answers.
+            .ifEmpty { listOf(LITE_PACKAGE).filter(::installed) }
     }
 
     fun detect(context: Context, scopedPackages: Collection<String> = emptyList()): InstalledFacebookVersion {

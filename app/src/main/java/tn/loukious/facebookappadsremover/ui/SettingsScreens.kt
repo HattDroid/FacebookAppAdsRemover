@@ -271,9 +271,58 @@ private fun HomeScreen(model: SettingsModel, list: LazyListState, open: (Screen)
         }
     }
     if (showVersions) {
-        SupportedVersionsDialog(model.facebookVersion) { showVersions = false }
+        if (model.facebookVersion.packageName == FacebookVersions.LITE_PACKAGE) {
+            LiteDialog(model.facebookVersion) { showVersions = false }
+        } else {
+            SupportedVersionsDialog(model.facebookVersion) { showVersions = false }
+        }
     }
 }
+
+/** Lite has its own version numbers and its own set of working switches. */
+@Composable
+private fun LiteDialog(installed: InstalledFacebookVersion, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Facebook Lite") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "Installed: ${installed.versionName ?: "unknown version"}\n" + when (installed.status) {
+                        FacebookVersionStatus.UNSUPPORTED -> "This version is too old. Update Facebook Lite."
+                        FacebookVersionStatus.NEWER -> "This version is newer than the last one checked. It may still work."
+                        FacebookVersionStatus.UNKNOWN -> "The version number could not be read."
+                        else -> "This version is supported."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                for ((heading, items) in LITE_FEATURES) {
+                    Text(
+                        heading,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        items,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text("Close") } },
+    )
+}
+
+private val LITE_FEATURES = listOf(
+    "Works in Lite" to "Ads in the feed, Reels, stories, Marketplace and games. Hiding Reels, stories, " +
+        "suggestions, People You May Know and Threads posts. Screenshots, HDR and link options.",
+    "Main Facebook app only" to "Keyword and AI filters, downloads, AMOLED theme, menu and navigation options.",
+)
 
 @Composable
 private fun SupportedVersionsDialog(installed: InstalledFacebookVersion, onDismiss: () -> Unit) {
@@ -301,13 +350,7 @@ private fun SupportedVersionsDialog(installed: InstalledFacebookVersion, onDismi
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    if (installed.packageName == FacebookVersions.LITE_PACKAGE) {
-                        "These switches apply to Facebook Lite: Block News Feed ads (every natively drawn screen), " +
-                            "Block Reels, Story and Marketplace ads (lists loaded by those screens), " +
-                            "Extra feed protection, Block game ads, Hide Threads posts, Hide Reels, Hide suggestions, " +
-                            "Hide People You May Know, Hide Stories in feed, screenshots, HDR and links. Checked against " +
-                            "the code of versions ${FacebookVersions.rangeLabel(installed.packageName)}."
-                    } else when (installed.status) {
+                    when (installed.status) {
                         FacebookVersionStatus.TESTED ->
                             "Your installed Facebook version has been tested with this module."
                         FacebookVersionStatus.SUPPORTED ->
@@ -319,7 +362,7 @@ private fun SupportedVersionsDialog(installed: InstalledFacebookVersion, onDismi
                         FacebookVersionStatus.UNSUPPORTED ->
                             "Versions below ${FacebookVersions.MIN_SUPPORTED_MAJOR} (571 and older) are no longer supported."
                         FacebookVersionStatus.NOT_INSTALLED ->
-                            "Install the official Facebook app (com.facebook.katana) to use this module."
+                            "Install Facebook or Facebook Lite to use this module."
                         FacebookVersionStatus.UNKNOWN ->
                             "Could not determine the installed Facebook version number."
                     },

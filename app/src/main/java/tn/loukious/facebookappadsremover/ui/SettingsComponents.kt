@@ -420,7 +420,8 @@ fun StatusCard(state: ModuleState, detail: String?) {
 fun FacebookVersionCard(version: InstalledFacebookVersion, onClick: () -> Unit) {
     val dark = isSystemInDarkTheme()
     val scheme = MaterialTheme.colorScheme
-    val range = FacebookVersions.rangeLabel(version.packageName)
+    val isLite = version.packageName == FacebookVersions.LITE_PACKAGE
+    val range = FacebookVersions.SUPPORTED_RANGE_LABEL
     val appName = FacebookVersions.appName(version.packageName)
     val (pillBg, pillFg, pillText, summary) = when (version.status) {
         FacebookVersionStatus.TESTED -> {
@@ -429,23 +430,23 @@ fun FacebookVersionCard(version: InstalledFacebookVersion, onClick: () -> Unit) 
         }
         FacebookVersionStatus.SUPPORTED -> {
             val ok = okColors(dark)
-            VersionDisplay(ok.container, ok.onContainer, "Supported", "In supported range ($range) · Tap for list")
+            VersionDisplay(ok.container, ok.onContainer, "Supported", if (isLite) "Tap to see what is blocked" else "In supported range ($range) · Tap for list")
         }
         FacebookVersionStatus.NEWER -> {
             val warn = waitColors(dark)
-            VersionDisplay(warn.container, warn.onContainer, "Untested", "Newer than tested ($range) · May still work")
+            VersionDisplay(warn.container, warn.onContainer, "Untested", if (isLite) "New Lite version · May still work" else "Newer than tested ($range) · May still work")
         }
         FacebookVersionStatus.UNSUPPORTED -> VersionDisplay(
             scheme.errorContainer, scheme.onErrorContainer, "Unsupported",
-            "Supported: $range · Tap for list",
+            if (isLite) "Too old · Update Facebook Lite" else "Supported: $range · Tap for list",
         )
         FacebookVersionStatus.NOT_INSTALLED -> VersionDisplay(
             scheme.errorContainer, scheme.onErrorContainer, "Missing",
-            "Install Facebook ($range) · Tap for list",
+            "Install Facebook or Facebook Lite",
         )
         FacebookVersionStatus.UNKNOWN -> {
             val warn = waitColors(dark)
-            VersionDisplay(warn.container, warn.onContainer, "Unknown", "Supported: $range · Tap for list")
+            VersionDisplay(warn.container, warn.onContainer, "Unknown", if (isLite) "Tap to see what is blocked" else "Supported: $range · Tap for list")
         }
     }
     val title = when (version.status) {
@@ -453,7 +454,7 @@ fun FacebookVersionCard(version: InstalledFacebookVersion, onClick: () -> Unit) 
         else -> version.versionName?.let { "$appName $it" } ?: "$appName version unknown"
     }
     val packageNote = version.packageName.takeIf {
-        version.status != FacebookVersionStatus.NOT_INSTALLED && it != FacebookVersions.FACEBOOK_PACKAGE
+        version.status != FacebookVersionStatus.NOT_INSTALLED && it != FacebookVersions.FACEBOOK_PACKAGE && !isLite
     }
     val displaySummary = if (packageNote != null) "$packageNote · $summary" else summary
     RowGroup(
