@@ -40,9 +40,16 @@ jobs:
           fi
 
       - name: Test and build
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
 
-      - name: Upload APK
+      - name: Upload release APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: FacebookAppAdsRemover-release
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:
           name: FacebookAppAdsRemover-debug

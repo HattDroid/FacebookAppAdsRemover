@@ -28,6 +28,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Same key as debug builds, so either one installs over the other.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     // The ported hooks key their discovery caches by module version
