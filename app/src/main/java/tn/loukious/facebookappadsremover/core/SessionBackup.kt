@@ -165,7 +165,9 @@ object SessionBackup {
     private fun exportSession(context: Context) {
         // Every session-named file must be captured before anything is written.
         val files = findSessionFiles(context)
-        if (files.keys.none { it == AUTH_KEY || it.endsWith("/$AUTH_KEY") }) {
+        val lite = context.packageName == "com.facebook.lite"
+        val auth = if (lite) SessionPaths.LITE_AUTH_FILE else AUTH_KEY
+        if (files.keys.none { it == auth || it.endsWith("/$auth") }) {
             L.e(TAG, "session files not found: ${files.keys.joinToString()}")
             toast(context, false, "Couldn't find Facebook's session files — are you logged in?")
             return
@@ -174,7 +176,7 @@ object SessionBackup {
         val account = context.getSharedPreferences("fbar_account", Context.MODE_PRIVATE)
         val username = account.getString(AccountHook.KEY_USERNAME, null)?.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val name = "$EXPORT_PREFIX${username ?: "account"}-$stamp.json"
+        val name = "$EXPORT_PREFIX${username ?: if (lite) "lite" else "account"}-$stamp.json"
 
         val payload = JSONObject()
         for ((rel, file) in files) {

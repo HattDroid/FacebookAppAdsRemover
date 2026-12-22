@@ -37,6 +37,8 @@ internal object AccentColorRule {
     private val LITERALS = setOf(
         0x0866FF, 0x0064D1, 0x0051A1, 0x1D85FC, 0x2D88FF, 0x5AA7FF, 0x75B6FF,
         0xEBF5FF, 0xE7F3FF, 0xDDEDFE,
+        // Facebook Lite's button and link blues.
+        0x0064E0, 0x4599FE, 0x4599FF, 0x4BA9FE, 0x4BA9FF,
     )
 
     /** A colour the scheme resolved for [tokenName]; [palette] holds the 13 system shades. */

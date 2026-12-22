@@ -10,6 +10,8 @@ import tn.loukious.facebookappadsremover.BuildConfig
 import tn.loukious.facebookappadsremover.core.HostVersion
 import tn.loukious.facebookappadsremover.core.L
 import tn.loukious.facebookappadsremover.core.Settings
+import tn.loukious.facebookappadsremover.hooks.BloksMenuFilter
+import tn.loukious.facebookappadsremover.hooks.DownloadHook
 import java.io.File
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
@@ -39,9 +41,13 @@ internal object LiteAdsHook {
     private const val PREFS = "fbar_lite_cache"
     private const val KEY_VERSION = "version"
     private const val KEY_SYMBOLS = "symbols"
+    private const val KEY_DARK = "darkMode"
+    private const val KEY_VIDEO = "videoClass"
     private val RETRY_DELAYS = longArrayOf(250, 1000, 3000, 7000, 15000, 30000, 60000, 120000)
 
     private var started = false
+    private var darkMode = emptyList<String>()
+    private var videoClass = ""
     private val hidden = AtomicInteger()
     private val loggedKinds = HashSet<Int>()
 
@@ -59,7 +65,10 @@ internal object LiteAdsHook {
         val loader = context.classLoader ?: return
         if (runCatching { Class.forName(SECONDARY_CLASS, false, loader) }.isFailure) return
         started = true
+        runCatching { LiteVideo.install(module, context, loader) }
+            .onFailure { L.w(TAG, "video hooks not installed", it) }
         val cached = load(context)
+        if (cached != null) installExtras(module, loader)
         if (cached != null && install(module, cached, loader)) {
             LiteRecorder.start(module, context, "filters running")
             return
@@ -67,10 +76,22 @@ internal object LiteAdsHook {
         // Off the main thread: this can run inside Application.onCreate.
         thread(name = "FBAR-LiteDiscovery", isDaemon = true) {
             val symbols = discover(context)
+            installExtras(module, loader)
             val ok = symbols != null && install(module, symbols, loader)
             LiteRecorder.start(module, context, if (ok) "filters running" else "filters could not start")
             if (ok) store(context, symbols!!)
         }
+    }
+
+    /** Everything that does not depend on the feed. */
+    private fun installExtras(module: XposedInterface, loader: ClassLoader) {
+        LiteDarkMode.install(module, darkMode, loader)
+        if (videoClass.isEmpty()) return
+        runCatching {
+            val read = Class.forName(videoClass, false, loader).getDeclaredConstructor(String::class.java)
+            module.hook(read).intercept(Before { chain -> (chain.args[0] as? String)?.let(DownloadHook::onLiteVideo) })
+            L.i(TAG, "video data hooked")
+        }.onFailure { L.w(TAG, "video data not hooked", it) }
     }
 
     private fun discover(context: Context): LiteFeedSymbols? {
@@ -79,7 +100,15 @@ internal object LiteAdsHook {
         return runCatching {
             val dex = secondaryDex(context)
             check(dex.isNotEmpty()) { "no secondary dex files, found: ${dexDir(context).list()?.toList()}" }
-            DexKitBridge.create(dex.toTypedArray()).use(LiteFeedSymbols::find)
+            DexKitBridge.create(dex.toTypedArray()).use { bridge ->
+                darkMode = runCatching { LiteDarkMode.find(bridge) }
+                    .onFailure { L.w(TAG, "dark mode not available: ${it.message}") }.getOrDefault(emptyList())
+                videoClass = runCatching {
+                    bridge.findMethod { matcher { name = "<init>"; paramTypes("java.lang.String"); usingStrings("video_url", "dash_manifest", "video_id") } }
+                        .single().className
+                }.onFailure { L.w(TAG, "video data not found: ${it.message}") }.getOrDefault("")
+                LiteFeedSymbols.find(bridge)
+            }
         }.onSuccess { L.i(TAG, "feed resolved") }
             .onFailure { L.e(TAG, "This Lite version is not supported, ads stay visible: ${it.message}", it) }
             .getOrNull()
@@ -221,7 +250,9 @@ internal object LiteAdsHook {
         val warned = AtomicBoolean()
         module.hook(method).intercept(object : Hooker {
             override fun intercept(chain: XposedInterface.Chain): Any? {
-                val response = chain.args[0] as? String ?: return chain.proceed()
+                val original = chain.args[0] as? String ?: return chain.proceed()
+                val response = runCatching { withoutMenuEntries(original) }
+                    .onFailure { L.w(TAG, "menu filter failed", it) }.getOrDefault(original)
                 var list: String? = null
                 val result = runCatching {
                     LiteBloksFilter.filter(response, { list = it; listAdsBlocked(it) }, signals.value::isAd)
@@ -230,13 +261,23 @@ internal object LiteAdsHook {
                     L.w(TAG, "one ad signal is off: it matched most items")
                 }
                 LiteRecorder.response(list, response.length, result?.removed ?: 0)
-                if (result == null) return chain.proceed()
+                if (result == null) {
+                    return if (response === original) chain.proceed()
+                    else chain.proceed(chain.args.toTypedArray().also { it[0] = response })
+                }
                 L.i(TAG, "cut ${result.removed} ad(s) from a list, ${hidden.addAndGet(result.removed)} in total")
                 return chain.proceed(chain.args.toTypedArray().also { it[0] = result.text })
             }
         })
         L.i(TAG, "list filter installed")
     }
+
+    /** Menus that come as Bloks look the same as in the main app. */
+    private fun withoutMenuEntries(text: String): String = BloksMenuFilter.filter(text, BloksMenuFilter.Rules(
+        bookmark = { id -> Settings.getBoolean(Settings.MENU_HIDE_PREFIX + id, false) },
+        section = { key -> Settings.getBoolean(Settings.MENU_SECTION_PREFIX + key, false) },
+        expand = Settings.getBoolean(Settings.MENU_EXPAND, false),
+    ))
 
     /** The codes this Lite version uses for the ad actions, as the server writes them. */
     private fun actionCodes(actionsClass: String, loader: ClassLoader): List<String> = runCatching {
@@ -281,18 +322,23 @@ internal object LiteAdsHook {
     private fun load(context: Context): LiteFeedSymbols? = runCatching {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getString(KEY_VERSION, null) != version(context)) null
-        else prefs.getString(KEY_SYMBOLS, null)?.let(LiteFeedSymbols::decode)
+        else prefs.getString(KEY_SYMBOLS, null)?.let(LiteFeedSymbols::decode)?.also {
+            videoClass = prefs.getString(KEY_VIDEO, "").orEmpty()
+            darkMode = prefs.getString(KEY_DARK, "").orEmpty().split('\n').filter(String::isNotEmpty)
+        }
     }.getOrNull()
 
     private fun store(context: Context, symbols: LiteFeedSymbols) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_VERSION, version(context))
             .putString(KEY_SYMBOLS, symbols.encode())
+            .putString(KEY_VIDEO, videoClass)
+            .putString(KEY_DARK, darkMode.joinToString("\n"))
             .apply()
     }
 
     /** Raise when the lookup itself changes, so that results of an older build are not reused. */
-    private const val SYMBOLS_REVISION = 2
+    private const val SYMBOLS_REVISION = 4
 
     private fun version(context: Context) = "${HostVersion.code(context)}/${BuildConfig.VERSION_CODE}/$SYMBOLS_REVISION"
 }

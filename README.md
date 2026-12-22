@@ -269,7 +269,7 @@ Enable the module for `com.facebook.lite` in LSPosed/Vector. Lite builds its scr
 - **Bloks lists:** the Reels viewer loads its pages as JSON. Items that carry an ad action (`bk.action.fblite.ads.*`), a video's ad fields or the ad label are cut from the response before Lite parses it, under the Reels, Story or Marketplace ad switch. A signal that matches most items is dropped.
 - **Feed cache:** hidden stories are not stored in Lite's `feed_units` table and are left out when it is read.
 - **Preloading:** images and videos of hidden rows are not fetched ahead of time.
-- **Shared hooks:** game ads, screenshots, HDR, Clean URL and external browser use the main app's platform hooks. **Not in Lite:** keyword and AI filters, downloads, AMOLED theme, menu and navigation options.
+- **Shared hooks:** game ads, screenshots, HDR, Clean URL and external browser use the main app's platform hooks. AMOLED and accent colours, downloads, repost and login backup reuse the main app's code, dark mode and the video options have hooks of their own (`LiteDarkMode`, `LiteVideo`). **Not in Lite yet:** viewing stories unseen, blocking auto-refresh and leaving the feed with Back.
 
 Discovery was checked against the code of Lite 539, 543 and 544; 513 is too old. On a version it cannot resolve, feed filtering stays off. Logs: `adb logcat -s FBAR.Lite FBAR.LiteCache`; in `story kinds seen so far`, 2 is sponsored.
 

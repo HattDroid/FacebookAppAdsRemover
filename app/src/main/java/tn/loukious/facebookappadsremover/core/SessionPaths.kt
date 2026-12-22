@@ -9,10 +9,14 @@ import java.io.File
  */
 internal object SessionPaths {
     private const val AUTH_FILE = "authentication"
+
+    /** Facebook Lite keeps its login in its own property store and main preferences. */
+    const val LITE_AUTH_FILE = "PropertiesStore_v02"
+    private val LITE_FILES = setOf(LITE_AUTH_FILE, "com.facebook.lite.xml")
     private val SESSION_PREFIXES = arrayOf("logged_in_", "dbl_local_auth_")
 
     fun isSessionFileName(name: String): Boolean =
-        name == AUTH_FILE || SESSION_PREFIXES.any { name.startsWith(it) }
+        name == AUTH_FILE || name in LITE_FILES || SESSION_PREFIXES.any { name.startsWith(it) }
 
     /**
      * Resolves an export key to a file under [dataDir], or null when the key

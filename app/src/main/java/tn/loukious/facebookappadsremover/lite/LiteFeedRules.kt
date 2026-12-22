@@ -1,5 +1,6 @@
 package tn.loukious.facebookappadsremover.lite
 
+import tn.loukious.facebookappadsremover.core.Settings
 import tn.loukious.facebookappadsremover.hooks.FeedContentRules
 import tn.loukious.facebookappadsremover.hooks.FeedFilterConfig
 
@@ -8,11 +9,18 @@ import tn.loukious.facebookappadsremover.hooks.FeedFilterConfig
  * main app's [FeedContentRules]. Lite has the same category enum, but writes
  * a category either by name or as its number.
  */
-internal class LiteFeedRules(val sponsored: Boolean, val categories: Set<String>) {
+internal class LiteFeedRules(
+    val sponsored: Boolean,
+    val categories: Set<String>,
+    val aiContent: Boolean = false,
+    /** Lower case. */
+    val keywords: List<String> = emptyList(),
+    val entries: LiteEntries = LiteEntries(emptyList(), emptyList()),
+) {
     /** The numbers Lite uses for [categories]. */
     val ids: Set<String> = categories.mapNotNullTo(LinkedHashSet()) { IDS[it] }
 
-    val isEmpty: Boolean get() = !sponsored && categories.isEmpty()
+    val isEmpty: Boolean get() = !sponsored && categories.isEmpty() && !aiContent && keywords.isEmpty() && entries.isEmpty
 
     companion object {
         private const val SPONSORED = "SPONSORED"
@@ -38,15 +46,25 @@ internal class LiteFeedRules(val sponsored: Boolean, val categories: Set<String>
          * [guard] marks the layers beyond the feed list itself. As in the main
          * app, those drop ads only while "Extra feed protection" is on.
          */
-        fun from(config: FeedFilterConfig, guard: Boolean): LiteFeedRules {
+        fun from(
+            config: FeedFilterConfig, guard: Boolean, entries: LiteEntries = LiteEntries(emptyList(), emptyList()),
+        ): LiteFeedRules {
             val ads = config.ads && (!guard || config.feedGuard)
             val names = config.enabledCategories.flatMapTo(LinkedHashSet()) {
                 LITE_NAMES[it] ?: setOf(it)
             }
             if (ads) names += SPONSORED
-            return LiteFeedRules(ads, names)
+            return LiteFeedRules(ads, names, config.aiContent, config.keywords, entries)
         }
 
-        fun current(guard: Boolean): LiteFeedRules = from(FeedContentRules.config(), guard)
+        fun current(guard: Boolean): LiteFeedRules {
+            val config = FeedContentRules.config()
+            // The main app builds the tray apart from the feed. In Lite it is one of the rows.
+            val tray = Settings.getBoolean(Settings.STORIES_HIDE_TRAY, false)
+            return from(
+                if (tray) config.copy(enabledCategories = config.enabledCategories + "MULTI_FB_STORIES_TRAY") else config,
+                guard, LiteEntries.current(),
+            )
+        }
     }
 }

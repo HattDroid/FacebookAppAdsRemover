@@ -347,9 +347,9 @@ private fun LiteDialog(installed: InstalledFacebookVersion, onDismiss: () -> Uni
 }
 
 private val LITE_FEATURES = listOf(
-    "Works in Lite" to "Ads in the feed, Reels, stories, Marketplace and games. Hiding Reels, stories, " +
-        "suggestions, People You May Know and Threads posts. Screenshots, HDR and link options.",
-    "Main Facebook app only" to "Keyword and AI filters, downloads, AMOLED theme, menu and navigation options.",
+    "Available in Lite" to "Ads, feed filters, AI and keyword filters, Stories tray, dark, AMOLED and accent colours, HDR, " +
+        "privacy, tabs, menu entries, links, downloads, repost, video options and login backup.",
+    "Not in Lite yet" to "View stories without marking seen, Block auto-refresh, Back leaves the feed.",
 )
 
 @Composable

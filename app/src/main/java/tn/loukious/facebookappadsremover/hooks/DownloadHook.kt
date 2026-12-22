@@ -819,8 +819,9 @@ object DownloadHook {
                 val fetched = runCatching { fetchQualities(text) }
                     .onFailure { L.w(TAG, "clipboard qualities fetch failed", it) }
                     .getOrNull()
-                val items = quickItems(null, fetched)
-                val audioUrl = quickAudioUrl(null, fetched)
+                val captured = if (fetched?.hd == null && fetched?.sd == null) liteVideoFor(text) else null
+                val items = quickItems(captured, fetched)
+                val audioUrl = quickAudioUrl(captured, fetched)
                 logFetchedLinks("clip:${text.takeLast(60)}", items, audioUrl)
                 main.post {
                     if (items.isEmpty()) {
@@ -838,6 +839,50 @@ object DownloadHook {
 
     /** Most recent params-ctor videoId (separate from the capture dedup state). */
     @Volatile private var lastParamsVideoId: String? = null
+
+    /**
+     * Facebook Lite: every video arrives as JSON with its id, its address and
+     * the manifest with all qualities, in the constructor of one class.
+     */
+    fun onLiteVideo(json: String) {
+        if (!json.startsWith("{") || "video_id" !in json) return
+        val source = JSONObject(json)
+        val id = source.optString("video_id").takeIf { it.isNotBlank() && it != NULL_MARKER } ?: return
+        if (videoById(id)?.playlist != null) {
+            videoById(id)?.let(::registerCapture)
+            return
+        }
+        val url = source.optString("video_url").takeIf { it.startsWith("http") }
+        val manifest = source.optString("dash_manifest").takeIf { it.isNotBlank() }
+        if (url == null && manifest == null) return
+        val playlist = manifest?.let { parsePlaylist(JSONObject().put("playlist", it).toString()) }
+        if (url == null && playlist == null) return
+        registerCapture(VideoData(
+            videoId = id,
+            mediaDump = "",
+            qualities = listOfNotNull(url?.let { Quality("SD video", it, "mp4") }),
+            audioUrl = null,
+            postUrl = WATCH_PREFIX + id,
+            playlist = playlist,
+        ))
+        liteVideos = true
+        L.i(TAG, "Lite video captured: ${playlist?.videos?.size ?: 0} qualities, direct link=${url != null}")
+    }
+
+    @Volatile private var liteVideos = false
+
+    fun hasLiteVideo(id: String): Boolean = videoById(id) != null
+
+    /** From the buttons on a video in Lite. */
+    fun openLiteVideo(id: String, repost: Boolean) {
+        val data = videoById(id) ?: return
+        val activity = currentActivity ?: return
+        if (repost) Repost.open(activity, data) else openQuickDownload(activity, data)
+    }
+
+    /** The video a copied link is about. A short link has no id: then it is the latest one. */
+    private fun liteVideoFor(link: String): VideoData? = if (!liteVideos) null else
+        Regex("\\d{8,}").findAll(link).firstNotNullOfOrNull { videoById(it.value) } ?: current
 
     /** Structural members of VideoPlayerParams/VideoDataSource (resolved once). */
     @Volatile private var sourceField: java.lang.reflect.Field? = null

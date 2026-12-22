@@ -159,6 +159,7 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
         if (LiteRecorder.erasing) return rows.indices.toSet()
         val verdicts = rows.map { verdict(it, rules, nesting) }
         val hits = sortedSetOf<Int>()
+        if (!rules.entries.isEmpty) hits += entriesIn(rows, rules.entries)
         for (index in rows.indices) {
             if (verdicts[index] != Verdict.HIDE) {
                 if (isLabeled(rows[index], rules, inList = nesting > 0)) hits += storyAround(rows, index)
@@ -181,6 +182,28 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
         return hits
     }
 
+    /**
+     * Tabs and menu entries. An entry is one of several of the same size and
+     * holds a few texts at most, unlike the title of the page it opens.
+     */
+    private fun entriesIn(rows: List<Any>, entries: LiteEntries): List<Int> {
+        fun sizeOf(row: Any) = width.getShort(row) to height.getInt(row)
+        val visible = rows.filter { height.getInt(it) > 0 && width.getShort(it) > 0 }
+        val sizes = visible.groupingBy(::sizeOf).eachCount()
+        val inBar = visible.count { row -> vertical.of(row) == vertical.of(visible.first()) } == visible.size
+        return rows.indices.filter { index ->
+            val row = rows[index]
+            height.getInt(row) > 0 && (sizes[sizeOf(row)] ?: 0) >= (if (inBar) 4 else 2) &&
+                kind.getByte(row).toInt() == UNSET && textsIn(row, ENTRY_DEPTH).let { texts ->
+                    texts.size <= ENTRY_TEXTS && texts.any { entries.matches(it, inBar) }
+                }
+        }
+    }
+
+    private fun textsIn(target: Any, depth: Int): List<String> =
+        labels.texts(target).map { LiteText.plain(it.second) } +
+            if (depth > 0) contentOf(target).flatMap { textsIn(it, depth - 1) } else emptyList()
+
     /** All rows next to [index] that belong to the same story, and the row itself. */
     private fun storyAround(rows: List<Any>, index: Int): List<Int> {
         val id = unit.getInt(rows[index])
@@ -199,10 +222,13 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
         val tray = inList && height.getInt(row) * 5 >= width.getShort(row)
         val reels = tray && "FB_SHORTS" in rules.categories
         val stories = tray && "FB_STORIES" in rules.categories
-        if (!rules.sponsored && !reels && !stories) return false
+        val ai = inList && rules.aiContent
+        val keywords = if (inList) rules.keywords else emptyList()
+        if (!rules.sponsored && !reels && !stories && !ai && keywords.isEmpty()) return false
         val wanted = { text: String ->
             rules.sponsored && LiteAdLabel.matches(text) || reels && LiteRowMarks.isReels(text) ||
-                stories && LiteRowMarks.isStories(text)
+                stories && LiteRowMarks.isStories(text) || ai && LiteRowMarks.isAiContent(text) ||
+                keywords.isNotEmpty() && LiteRowMarks.hasKeyword(text, keywords)
         }
         val size = childrenOf(row).size
         val before = unlabeled[row]
@@ -275,6 +301,8 @@ internal class LiteFeedLayout(symbols: LiteFeedSymbols, loader: ClassLoader) {
         /** Levels to search for the label, and how often to look at an unchanged row. */
         private const val LABEL_DEPTH = 12
         private const val LABEL_TRIES = 4
+        private const val ENTRY_DEPTH = 4
+        private const val ENTRY_TEXTS = 8
 
         private fun load(name: String, loader: ClassLoader) = Class.forName(name, false, loader)
 

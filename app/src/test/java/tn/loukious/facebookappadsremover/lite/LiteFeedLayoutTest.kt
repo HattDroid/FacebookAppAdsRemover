@@ -151,6 +151,21 @@ class LiteFeedLayoutTest {
         assertEquals(emptyList<Int>(), hidden("PYMK"))
     }
 
+    private fun hiddenIn(rows: FakeContainer, rules: LiteFeedRules): List<Int> {
+        layout.collapse(rows, rules, queue = false)
+        return rows.children().withIndex().filter { (_, row) -> row.height == 0 }.map { (i, _) -> i }
+    }
+
+    @Test fun aiPostsAndKeywordsAreHidden() {
+        fun feed() = FakeContainer(
+            story(1, 0, "2 h · AI info"), story(2, 100, "I like AI info pages"), story(3, 200, "Win a FREE phone"),
+            story(4, 300, "https://example.com/free"),
+        )
+        assertEquals(listOf(0), hiddenIn(feed(), LiteFeedRules(false, emptySet(), aiContent = true)))
+        assertEquals(listOf(2), hiddenIn(feed(), LiteFeedRules(false, emptySet(), keywords = listOf("free"))))
+        assertEquals(emptyList<Int>(), hiddenIn(feed(), LiteFeedRules(false, emptySet())))
+    }
+
     @Test fun styledTextIsReadWithoutItsStyles() {
         val style = "\\8" + "x".repeat(52)
         assertEquals("Sponsored", LiteText.plain(style + "Sponsored" + "\\71f"))

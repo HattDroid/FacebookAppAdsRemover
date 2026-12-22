@@ -84,6 +84,21 @@ internal object LiteRowMarks {
 
     fun isStories(text: String) = heading(text) in STORIES
 
+    private val AI = setOf(
+        "ai info", "ai content", "made with ai", "ai-generated", "ai generated", "infos ia", "contenu ia",
+        "ki-info", "ki-infos", "información de ia", "contenido de ia", "info ia", "contenuti ia", "informações de ia",
+    )
+
+    /** The label Facebook puts next to the date of a post. */
+    fun isAiContent(text: String) = text.length <= 120 && text.split('·', '•', '∙', '⋅', '|', '\n').any { heading(it) in AI }
+
+    /** Data such as links and JSON is not something the reader sees. */
+    fun hasKeyword(text: String, keywords: List<String>): Boolean {
+        if (text.startsWith("http") || text.startsWith("{") || text.startsWith("[{")) return false
+        val lower = text.lowercase()
+        return keywords.any(lower::contains)
+    }
+
     private fun heading(text: String) = if (text.length > 40) "" else text.trim().lowercase()
 }
 

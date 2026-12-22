@@ -198,6 +198,9 @@ class ModuleMain : XposedModule() {
     }
 
     private object LiteCreatedHooker : Hooker {
+        private fun isLiteMain(app: Context) =
+            android.os.Build.VERSION.SDK_INT < 28 || Application.getProcessName() == app.packageName
+
         override fun intercept(chain: XposedInterface.Chain): Any? {
             val result = chain.proceed()
             val module = L.module
@@ -210,6 +213,7 @@ class ModuleMain : XposedModule() {
                 val shared = listOf<Pair<String, () -> Unit>>(
                     "feed cache" to { LiteFeedCache.install(module) },
                     "HDR" to { HdrHook.install(module) },
+                    "colours" to { AmoledThemeHook.installFramework(module, app) },
                     "game ads" to { GameAdsHook.installEarly(module, app) },
                     "privacy" to {
                         (app as? Application)?.let(PrivacyHook::init)
@@ -217,6 +221,12 @@ class ModuleMain : XposedModule() {
                     },
                     "clean links" to { CleanUrlHook.install(module) },
                     "external browser" to { ExternalBrowserHook.install(module, app) },
+                    "downloads" to {
+                        DownloadHook.init(app)
+                        DownloadHook.installClipboardHook(module)
+                    },
+                    "screen log" to { ActivityListHook.install(module) },
+                    "session backup" to { if (isLiteMain(app)) SessionBackup.install(app) },
                 )
                 for ((name, install) in shared) {
                     runCatching(install).onFailure { L.e(TAG, "Lite $name hook failed", it) }
