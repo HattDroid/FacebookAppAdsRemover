@@ -10,6 +10,7 @@ import tn.loukious.facebookappadsremover.BuildConfig
 import tn.loukious.facebookappadsremover.core.HostVersion
 import tn.loukious.facebookappadsremover.core.L
 import tn.loukious.facebookappadsremover.core.Settings
+import java.io.File
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
@@ -31,6 +32,7 @@ internal object LiteAdsHook {
     /** In the secondary dex: resolvable once that has been attached. */
     private const val SECONDARY_CLASS = "com.facebook.lite.MainActivity"
 
+    private const val DEX_METADATA = "secondary-program-dex-jars/metadata.txt"
     private const val TAG = "FBAR.Lite"
     private const val PREFS = "fbar_lite_cache"
     private const val KEY_VERSION = "version"
@@ -41,16 +43,16 @@ internal object LiteAdsHook {
     private val hidden = AtomicInteger()
     private val loggedKinds = HashSet<Int>()
 
-    /** Waits for the secondary dex, then installs. [dexZip] is its extracted archive. */
-    fun start(module: XposedInterface, context: Context, dexZip: () -> String?) {
+    /** Waits for the secondary dex, then installs. */
+    fun start(module: XposedInterface, context: Context) {
         val handler = Handler(Looper.getMainLooper())
-        val attempt = Runnable { tryStart(module, context, dexZip) }
+        val attempt = Runnable { tryStart(module, context) }
         for (delay in RETRY_DELAYS) handler.postDelayed(attempt, delay)
         attempt.run()
     }
 
     @Synchronized
-    private fun tryStart(module: XposedInterface, context: Context, dexZip: () -> String?) {
+    private fun tryStart(module: XposedInterface, context: Context) {
         if (started) return
         val loader = context.classLoader ?: return
         if (runCatching { Class.forName(SECONDARY_CLASS, false, loader) }.isFailure) return
@@ -59,26 +61,39 @@ internal object LiteAdsHook {
         if (cached != null && install(module, cached, loader)) return
         // Off the main thread: this can run inside Application.onCreate.
         thread(name = "FBAR-LiteDiscovery", isDaemon = true) {
-            val symbols = discover(loader, dexZip()) ?: return@thread
+            val symbols = discover(context) ?: return@thread
             if (install(module, symbols, loader)) store(context, symbols)
         }
     }
 
-    private fun discover(loader: ClassLoader, dexZip: String?): LiteFeedSymbols? {
+    private fun discover(context: Context): LiteFeedSymbols? {
         runCatching { System.loadLibrary("dexkit") }
             .onFailure { L.e(TAG, "dexkit native library failed to load", it); return null }
-        val sources = listOfNotNull<Pair<String, () -> DexKitBridge>>(
-            dexZip?.let { path -> path to { DexKitBridge.create(path) } },
-            "loaded dex files" to { DexKitBridge.create(loader, true) },
-        )
-        for ((name, open) in sources) {
-            runCatching { open().use(LiteFeedSymbols::find) }
-                .onSuccess { L.i(TAG, "feed resolved from $name"); return it }
-                .onFailure { L.w(TAG, "feed not resolved from $name: ${it.message}") }
-        }
-        L.e(TAG, "This Lite version is not supported: ads stay visible")
-        return null
+        return runCatching {
+            val files = secondaryDexFiles(context)
+            check(files.isNotEmpty()) { "no secondary dex files" }
+            val dex = Array(files.size) { files[it].readBytes() }
+            DexKitBridge.create(dex).use(LiteFeedSymbols::find)
+        }.onSuccess { L.i(TAG, "feed resolved") }
+            .onFailure { L.e(TAG, "This Lite version is not supported, ads stay visible: ${it.message}", it) }
+            .getOrNull()
     }
+
+    /**
+     * Lite unpacks its code to `dex/prog-<sha1>.dex`. The hashes come from the
+     * APK, so files left behind by an earlier version are not picked up.
+     */
+    private fun secondaryDexFiles(context: Context): List<File> =
+        context.assets.open(DEX_METADATA).bufferedReader().use { it.readText() }
+            .let(::dexFileNames)
+            .map { File(context.dataDir, "dex/$it") }
+            .filter { it.canRead() }
+
+    /** Lines look like `secondary-1.dex <sha1> secondary.dex01.Canary`. */
+    internal fun dexFileNames(metadata: String): List<String> =
+        metadata.lines().map { it.trim().split(' ') }
+            .filter { it.size == 3 && it[0].endsWith(".dex") }
+            .map { "prog-${it[1]}.dex" }
 
     private fun install(module: XposedInterface, symbols: LiteFeedSymbols, loader: ClassLoader): Boolean =
         runCatching {

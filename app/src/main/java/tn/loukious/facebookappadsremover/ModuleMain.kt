@@ -220,7 +220,7 @@ class ModuleMain : XposedModule() {
                     runCatching(install).onFailure { L.e(TAG, "Lite $name hook failed", it) }
                 }
                 runCatching {
-                    LiteAdsHook.start(module, app) { module.findSecondaryDexZip(app) }
+                    LiteAdsHook.start(module, app)
                 }.onFailure { L.e(TAG, "Lite hook failed", it) }
             }
             return result
