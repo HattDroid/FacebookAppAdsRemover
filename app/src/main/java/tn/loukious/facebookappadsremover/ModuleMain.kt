@@ -47,7 +47,6 @@ import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import org.luckypray.dexkit.DexKitBridge
 import tn.loukious.facebookappadsremover.lite.LiteAdsHook
 import tn.loukious.facebookappadsremover.lite.LiteFeedCache
-import tn.loukious.facebookappadsremover.lite.LiteRecorder
 import tn.loukious.facebookappadsremover.core.ProcessFilter
 import java.io.File
 import java.lang.reflect.Method
@@ -206,7 +205,6 @@ class ModuleMain : XposedModule() {
             val module = L.module
             val app = chain.thisObject
             if (module != null && app is Context) {
-                LiteRecorder.loaded(app)
                 runCatching { Settings.init(module, app) }
                     .onFailure { L.e(TAG, "Settings init failed, using defaults", it) }
                 // Platform methods only: the same hooks as in the main app.

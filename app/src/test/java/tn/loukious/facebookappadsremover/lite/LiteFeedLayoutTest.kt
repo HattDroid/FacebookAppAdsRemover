@@ -194,13 +194,6 @@ class LiteFeedLayoutTest {
         assertEquals(1, layout.collapse(feed, ads, queue = false))
     }
 
-    @Test fun recordingKeepsNoText() {
-        assertEquals("len12", LiteRecorder.text("Jane Doe 123"))
-        assertEquals("len9/AD", LiteRecorder.text("Sponsored"))
-        val json = "{\"name\":\"Jane\",\"player_suborigin\":\"FB_SHORTS_IN_FEED_UNIT\"}"
-        assertEquals("len${json.length}/REELS/FB_SHORTS_IN_FEED_UNIT/.name/.player_suborigin", LiteRecorder.text(json))
-    }
-
     @Test fun tabBarsAreNotTakenForATray() {
         val bar = story(1, 0, "Reels").apply { width = 1080 }
         assertEquals(0, layout.collapse(FakeContainer(bar), LiteFeedRules(false, setOf("FB_SHORTS")), queue = false))

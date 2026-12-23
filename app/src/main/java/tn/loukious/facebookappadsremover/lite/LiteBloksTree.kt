@@ -117,7 +117,6 @@ internal object LiteBloksTree {
                 runCatching {
                     val removed = access.prune(chain.args[0], LiteFeedRules.current(guard = false))
                     if (removed > 0) L.i(TAG, "took $removed item(s) out of a list")
-                    LiteRecorder.hid(removed)
                 }.onFailure { L.w(TAG, "list items not checked", it) }
                 return chain.proceed()
             }
@@ -138,7 +137,7 @@ internal object LiteBloksTree {
                 rules.sponsored, "FB_SHORTS" in rules.categories, "FB_STORIES" in rules.categories,
                 rules.aiContent, rules.keywords,
             )
-            if (root == null || match.isEmpty && !LiteRecorder.erasing) return 0
+            if (root == null || match.isEmpty) return 0
             return walk(root, match, 0)
         }
 
@@ -167,7 +166,7 @@ internal object LiteBloksTree {
         }
 
         private fun isHidden(item: Any, match: LiteTextMatch): Boolean =
-            LiteRecorder.erasing || count(item, POST_NODES, 0) >= POST_NODES && has(item, match, 0)
+            count(item, POST_NODES, 0) >= POST_NODES && has(item, match, 0)
 
         private fun count(target: Any, limit: Int, depth: Int): Int {
             var total = 1
